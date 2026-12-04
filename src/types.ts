@@ -16,11 +16,11 @@ export interface SavedProfile {
   givenName: string;
   familyName: string;
   dateOfBirth: string; // YYYY-MM-DD
-  gender: "m" | "f";
+  gender?: "m" | "f"; // Auto-inferred from title when omitted
   email: string;
-  passportNumber: string;
-  passportExpiry: string; // YYYY-MM-DD
-  nationality: string; // ISO 2-letter code, e.g., "AE" or "EG"
+  passportNumber?: string | null;
+  passportExpiry?: string | null; // YYYY-MM-DD
+  nationality?: string | null; // ISO 2-letter code, e.g., "AE" or "EG"
   defaultCheckedBags: number;
   preferredLanguage: SupportedLanguage;
 }
@@ -52,10 +52,10 @@ export interface TrueCostBreakdown {
 }
 
 /**
- * Top 3 ranked offers returned by search_true_cost_flights()
+ * Top 2 ranked offers returned by search_true_cost_flights()
  */
 export interface RankedFlight {
-  rank: 1 | 2 | 3;
+  rank: 1 | 2;
   offerId: string; // Duffel off_xxx ID
   offerExpiresAt: string; // ISO timestamp
   airlineName: string;

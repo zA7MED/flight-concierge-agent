@@ -1,0 +1,30 @@
+{
+  "name": "flight-concierge-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Autonomous Agentic AI Flight & Travel Concierge (Round 1 WhatsApp MVP)",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test:duffel": "tsx src/scripts/testDuffelSearch.ts"
+  },
+  "dependencies": {
+    "@duffel/api": "^4.32.0",
+    "@openai/agents": "^0.23.1",
+    "@supabase/supabase-js": "^2.120.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "openai": "^7.69.0",
+    "twilio": "^6.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
