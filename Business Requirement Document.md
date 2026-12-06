@@ -68,7 +68,16 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 * **FR-3.1:** The system must issue live PNRs directly within WhatsApp (Phase 1) and the native iOS app (Phase 2) using Duffel's order creation endpoint.
 * **FR-3.2:** The system must support self-service cancellations and itinerary changes using Duffel's order cancellation and change endpoints, surfacing airline fare rules before purchase.
 * **FR-3.3:** The system must bundle standard retail ancillary margins on bags/seats and dynamic percentage markups on premium cabins transparently into the upfront quoted price.
-
+#### 4.4 Proactive Disruption Recovery (Agent 3)
+* **FR-4.1 (Disruption Monitoring & Thresholds):** The agent must monitor active bookings in real time. Minor delays (**< 120 minutes**) trigger silent monitoring and Supabase status logging only (no Duffel search calls or passenger alerts). Major disruptions (**≥ 120 minutes delay**, **cancellation**, or **missed connection**) immediately trigger the automated recovery pipeline.
+* **FR-4.2 (True-Cost Recovery Scoring & Top-3 Ranking):** Replacement options fetched from Duffel must be scored using a passenger-impact True-Cost model before Gemini AI generates personalized reasoning and alerts:
+  $$\text{True-Cost} = \Delta \text{Fare} + (\text{Arrival Delay Hours} \times \$50) + (\text{Extra Stops} \times \$75) + \text{Cabin Downgrade Penalty}$$
+  The agent must present the top 3 categorized alternatives: **Fastest Arrival**, **Best Value (Lowest True-Cost)**, and **Most Convenient** (direct / matching airline & cabin).
+* **FR-4.3 (1-Tap Rebooking & Group Integrity):** Upon explicit passenger confirmation, the agent must execute rebooking via Duffel, issue a new PNR, log the full audit trail in Supabase, and enforce exact passenger count matching from the original PNR so groups/families are never split.
+* **FR-4.4 (Edge Cases & Graceful Fallbacks):**
+  * **Zero Alternatives:** If no valid flights exist within 24 hours, provide refund/voucher guidance and flag the booking for human escalation.
+  * **Expired Offer:** If a Duffel `offer_id` expires before confirmation, automatically re-query for the closest match or notify the passenger gracefully without crashing.
+  * **API Timeouts:** Handle Duffel or Gemini timeouts gracefully with fallback logging.
 ---
 
 ### 5. Non-Functional Requirements, Safety & Compliance
@@ -81,7 +90,7 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 * **NFR-2.1 (Mandatory Confirmation Gate):** The agent is strictly prohibited from calling `POST /air/orders` without an explicit user confirmation of the final summary, fare rules, and all-in price.
 * **NFR-2.2 (Error Handling & Human Handoff):** Full conversation and tool-call logs are recorded; transient airline inventory locks trigger automatic retries, and edge-case booking issues escalate cleanly to human support.
 * **NFR-2.3 (Latency):** Flight search and True-Cost ranking responses must return within **4 seconds**.
-
+* **NFR-2.4 (Disruption Recovery SLA & Isolation):** End-to-end disruption recovery (detection, Duffel search, True-Cost scoring, and Gemini notification generation) must complete in **< 10 seconds** (P95 latency). All persistence must remain strictly isolated to Agent 3 tables/columns without altering existing schemas.
 ---
 
 ### 6. Monetization Strategy & Verified Unit Economics
