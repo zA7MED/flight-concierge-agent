@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent 3 — Disruption Recovery Simulator</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #F5F7FA; color: #111827; margin: 0; padding: 32px 20px; }
+    .container { max-width: 900px; margin: 0 auto; }
+    h1 { font-size: 24px; margin-bottom: 6px; }
+    .subtitle { color: #6B7280; margin-bottom: 24px; font-size: 14px; }
+    
+    .controls { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 24px; }
+    button {
+      border: none; padding: 12px 18px; border-radius: 12px; font-weight: 600;
+      cursor: pointer; font-size: 14px; transition: opacity 0.2s;
+    }
+    button:hover { opacity: 0.9; }
+    .btn-danger { background: #DC2626; color: #fff; }
+    .btn-warning { background: #D97706; color: #fff; }
+    .btn-neutral { background: #4B5563; color: #fff; }
+
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: #fff; border-radius: 16px; padding: 20px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+    }
+    .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .panel-title { font-weight: 700; font-size: 16px; }
+    .badge {
+      background: #DCFCE7; color: #166534; padding: 4px 10px;
+      border-radius: 999px; font-size: 12px; font-weight: 600;
+    }
+
+    .terminal {
+      background: #111827; color: #E5E7EB; border-radius: 12px;
+      padding: 16px; font-family: monospace; font-size: 13px;
+      min-height: 240px; line-height: 1.6; overflow-x: auto;
+    }
+    .log-line { margin-bottom: 8px; }
+
+    .card {
+      border: 1px solid #E5E7EB; border-radius: 14px; padding: 16px;
+      margin-bottom: 12px; background: #fff;
+    }
+    .card-top { display: flex; justify-content: space-between; align-items: flex-start; }
+    .airline { font-weight: 700; font-size: 16px; }
+    .tag {
+      display: inline-block; background: #EFF6FF; color: #2563EB;
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; margin-top: 4px;
+    }
+    .price-box { text-align: right; }
+    .price { font-size: 20px; font-weight: 800; color: #111827; }
+    .price-label { font-size: 11px; color: #6B7280; }
+    .details { font-size: 13px; color: #4B5563; margin: 10px 0; }
+    .btn-select {
+      width: 100%; background: #2563EB; color: #fff; padding: 10px;
+      border-radius: 10px; font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>✈️ Agent 3 — Proactive Disruption Recovery</h1>
+    <div class="subtitle">Simulate airline webhook events and test autonomous True-Cost rebooking</div>
+
+    <div class="controls">
+      <button class="btn-danger" onclick="trigger('CANCELLED', 0)">🚨 Simulate Flight Cancelled (EK 924)</button>
+      <button class="btn-warning" onclick="trigger('DELAYED', 150)">⏱️ Simulate 150m Delay (Critical)</button>
+      <button class="btn-neutral" onclick="trigger('DELAYED', 45)">ℹ️ Simulate 45m Delay (Monitor Only)</button>
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Live Agent Logs</div>
+          <div id="latency-badge" class="badge" style="display:none;">0ms</div>
+        </div>
+        <div id="terminal" class="terminal">Waiting for webhook event...</div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Autonomous Recovery Options</div>
+        </div>
+        <div id="options-container">
+          <div style="color:#6B7280; font-size:14px;">Trigger a critical disruption to generate True-Cost rebooking cards.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function trigger(status, delayMinutes) {
+      const terminal = document.getElementById('terminal');
+      const optionsContainer = document.getElementById('options-container');
+      const badge = document.getElementById('latency-badge');
+
+      terminal.innerHTML = 'Sending webhook to Agent 3...';
+      optionsContainer.innerHTML = '<div style="color:#6B7280; font-size:14px;">Processing...</div>';
+      badge.style.display = 'none';
+
+      const res = await fetch('/api/trigger-disruption', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          flightNumber: 'EK 924',
+          route: 'CAI ➔ DXB',
+          status,
+          delayMinutes,
+          passengerName: 'Ahmed'
+        })
+      });
+
+      const data = await res.json();
+
+      badge.textContent = `Latency: ${data.latencyMs}ms (SLA <10s)`;
+      badge.style.display = 'inline-block';
+
+      terminal.innerHTML = data.logs.map(log => `<div class="log-line">${log}</div>`).join('');
+
+      if (!data.actionRequired) {
+        optionsContainer.innerHTML = '<div style="color:#4B5563; font-size:14px;">No rebooking needed. Agent 3 is silently monitoring the flight.</div>';
+        return;
+      }
+
+      optionsContainer.innerHTML = data.options.map(opt => `
+        <div class="card">
+          <div class="card-top">
+            <div>
+              <div class="airline">${opt.airline} (${opt.flightNumber})</div>
+              <div class="tag">${opt.tag}</div>
+            </div>
+            <div class="price-box">
+              <div class="price">$${opt.trueCost}</div>
+              <div class="price-label">All-in True Cost</div>
+            </div>
+          </div>
+          <div class="details">
+            ${opt.departure} ➔ ${opt.arrival} • 🧳 ${opt.baggageIncluded}
+          </div>
+          <button class="btn-select" onclick="alert('✅ Rebooked on ${opt.airline} (${opt.flightNumber})! New boarding pass pushed to iOS Live Activity.')">
+            Confirm 1-Tap Rebooking
+          </button>
+        </div>
+      `).join('');
+    }
+  </script>
+</body>
+</html>
