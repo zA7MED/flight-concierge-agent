@@ -111,3 +111,12 @@ insert into public.profiles (
     'en'
   )
 on conflict (id) do nothing;
+
+-- Ensure PostgREST service_role (sb_secret_... / service_role JWT) has table access
+grant usage on schema public to service_role;
+grant all privileges on table
+  public.profiles,
+  public.sessions,
+  public.checkout_sessions,
+  public.orders
+to service_role;

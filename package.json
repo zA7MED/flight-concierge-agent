@@ -9,7 +9,10 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "test:duffel": "tsx src/scripts/testDuffelSearch.ts"
+    "test:duffel": "tsx src/scripts/testDuffelSearch.ts",
+    "test:supabase": "tsx src/scripts/testSupabase.ts",
+    "test:ranker": "tsx src/scripts/testTrueCostRanker.ts",
+    "test:search": "tsx src/scripts/testSearchAgent.ts"
   },
   "dependencies": {
     "@duffel/api": "^4.32.0",
