@@ -30,6 +30,45 @@ export function getDuffelClient(): Duffel {
 }
 
 /**
+ * Reads the HTTP status and a readable message from a Duffel SDK error, whose own
+ * `message` is always empty. Status is null for network failures.
+ */
+export function getDuffelErrorInfo(err: unknown): {
+  status: number | null;
+  message: string;
+} {
+  const { meta, errors } = (err ?? {}) as {
+    meta?: { status?: number };
+    errors?: Array<{ title?: string; message?: string }>;
+  };
+  const detail = errors?.map((e) => e.message ?? e.title).filter(Boolean).join("; ");
+  return {
+    status: meta?.status ?? null,
+    message: detail || (err instanceof Error ? err.message : String(err)) || "unknown error",
+  };
+}
+
+const READ_RETRY_DELAYS_MS = [500, 1_500];
+
+/**
+ * Retries a Duffel call after network failures and server errors. Only for calls that are
+ * safe to repeat: never wrap order creation in this, or a trip could be booked twice.
+ */
+async function retryRead<T>(label: string, call: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (err) {
+      const { status, message } = getDuffelErrorInfo(err);
+      const isTemporary = status === null || status >= 500;
+      if (!isTemporary || attempt >= READ_RETRY_DELAYS_MS.length) throw err;
+      console.warn(`[Duffel] ${label} failed (${message}); retrying.`);
+      await new Promise((resolve) => setTimeout(resolve, READ_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
+/**
  * Queries Duffel POST /air/offer_requests for live Sandbox flight offers.
  */
 export async function searchRawDuffelOffers(criteria: SearchCriteria) {
@@ -61,13 +100,15 @@ export async function searchRawDuffelOffers(criteria: SearchCriteria) {
     });
   }
 
-  const response = await duffel.offerRequests.create({
-    slices,
-    passengers: [{ type: "adult" }],
-    cabin_class: criteria.cabinClass,
-    return_offers: true,
-    ...(criteria.nonStopOnly ? { max_connections: 0 } : {}),
-  });
+  const response = await retryRead("Flight search", () =>
+    duffel.offerRequests.create({
+      slices,
+      passengers: [{ type: "adult" }],
+      cabin_class: criteria.cabinClass,
+      return_offers: true,
+      ...(criteria.nonStopOnly ? { max_connections: 0 } : {}),
+    })
+  );
 
   return response.data;
 }
@@ -77,8 +118,8 @@ export async function searchRawDuffelOffers(criteria: SearchCriteria) {
  */
 export async function getDuffelOfferById(offerId: string) {
   const duffel = getDuffelClient();
-  const response = await duffel.offers.get(offerId, {
-    return_available_services: true,
-  });
+  const response = await retryRead("Offer lookup", () =>
+    duffel.offers.get(offerId, { return_available_services: true })
+  );
   return response.data;
 }

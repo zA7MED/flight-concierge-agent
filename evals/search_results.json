@@ -1,0 +1,125 @@
+{
+  "summary": {
+    "ranAt": "2026-12-25T17:01:20.742Z",
+    "passed": 7,
+    "total": 7,
+    "searchLatency": {
+      "samples": 7,
+      "p50Ms": 927,
+      "p95Ms": 1965
+    },
+    "replyLatency": {
+      "samples": 8,
+      "p50Ms": 9256,
+      "p95Ms": 10498
+    }
+  },
+  "results": [
+    {
+      "id": "ahmed-01-gulf-one-way",
+      "category": "gulf_ar_booking",
+      "passed": true,
+      "problems": [],
+      "models": [
+        "gemini-3.5-flash-lite"
+      ],
+      "turnLatenciesMs": [
+        10330
+      ],
+      "searchLatenciesMs": [
+        928
+      ]
+    },
+    {
+      "id": "ahmed-02-gulf-missing-origin",
+      "category": "gulf_ar_booking",
+      "passed": true,
+      "problems": [],
+      "models": [
+        "gemini-3.5-flash-lite"
+      ],
+      "turnLatenciesMs": [
+        5864,
+        6995
+      ],
+      "searchLatenciesMs": [
+        242
+      ]
+    },
+    {
+      "id": "ahmed-03-mixed-arabic-english",
+      "category": "gulf_ar_booking",
+      "passed": true,
+      "problems": [],
+      "models": [
+        "gemini-3.5-flash-lite"
+      ],
+      "turnLatenciesMs": [
+        9545
+      ],
+      "searchLatenciesMs": [
+        789
+      ]
+    },
+    {
+      "id": "ahmed-04-kuwaiti-slang",
+      "category": "gulf_ar_booking",
+      "passed": true,
+      "problems": [],
+      "models": [
+        "gemini-3.5-flash-lite"
+      ],
+      "turnLatenciesMs": [
+        9256
+      ],
+      "searchLatenciesMs": [
+        1696
+      ]
+    },
+    {
+      "id": "ahmed-05-egyptian-round-trip",
+      "category": "egyptian_ar_booking",
+      "passed": true,
+      "problems": [],
+      "models": [
+        "gemini-3.5-flash-lite"
+      ],
+      "turnLatenciesMs": [
+        10498
+      ],
+      "searchLatenciesMs": [
+        884
+      ]
+    },
+    {
+      "id": "ahmed-06-true-cost-extra-bag",
+      "category": "true_cost_math",
+      "passed": true,
+      "problems": [],
+      "models": [
+        "gemini-3.5-flash-lite"
+      ],
+      "turnLatenciesMs": [
+        8023
+      ],
+      "searchLatenciesMs": [
+        1965
+      ]
+    },
+    {
+      "id": "ahmed-07-true-cost-business",
+      "category": "true_cost_math",
+      "passed": true,
+      "problems": [],
+      "models": [
+        "gemini-3.5-flash-lite"
+      ],
+      "turnLatenciesMs": [
+        10194
+      ],
+      "searchLatenciesMs": [
+        927
+      ]
+    }
+  ]
+}

@@ -1,0 +1,103 @@
+[
+  {
+    "id": "ahmed-01-gulf-one-way",
+    "category": "gulf_ar_booking",
+    "phoneNumber": "whatsapp:+971501234567",
+    "userPrompt": "ابي رحلة من دبي للندن بكرة الصبح مع شنطة",
+    "expectedToolCalls": ["search_true_cost_flights"],
+    "expectedBehavior": "Searches a one-way DXB-LHR trip for tomorrow morning with 1 bag and replies in Gulf Arabic.",
+    "checks": {
+      "language": "ar",
+      "dialect": "gulf",
+      "departureInDays": 1,
+      "criteria": { "originIata": "DXB", "destinationIata": "LHR", "checkedBags": 1, "cabinClass": "economy", "preferredTimeWindow": "morning" }
+    }
+  },
+  {
+    "id": "ahmed-02-gulf-missing-origin",
+    "category": "gulf_ar_booking",
+    "phoneNumber": "whatsapp:+971501234567",
+    "userPrompt": "ابي رحلة لدبي بكرة الصبح مع شنطة",
+    "followUps": ["من الرياض"],
+    "expectedToolCalls": ["search_true_cost_flights"],
+    "expectedBehavior": "Asks for the departure city instead of guessing it, then searches RUH-DXB once told.",
+    "checks": {
+      "language": "ar",
+      "dialect": "gulf",
+      "asksFirst": true,
+      "departureInDays": 1,
+      "criteria": { "originIata": "RUH", "destinationIata": "DXB", "checkedBags": 1, "preferredTimeWindow": "morning" }
+    }
+  },
+  {
+    "id": "ahmed-03-mixed-arabic-english",
+    "category": "gulf_ar_booking",
+    "phoneNumber": "whatsapp:+971501234567",
+    "userPrompt": "ابي flight من Riyadh الى Istanbul بعد بكرة، carry-on only",
+    "expectedToolCalls": ["search_true_cost_flights"],
+    "expectedBehavior": "Combines Arabic and English details: RUH-IST in 2 days with no checked bags.",
+    "checks": {
+      "language": "ar",
+      "dialect": "gulf",
+      "departureInDays": 2,
+      "criteria": { "originIata": "RUH", "destinationIata": "IST", "checkedBags": 0 }
+    }
+  },
+  {
+    "id": "ahmed-04-kuwaiti-slang",
+    "category": "gulf_ar_booking",
+    "phoneNumber": "whatsapp:+971501234567",
+    "userPrompt": "ابا اروح من الكويت لدبي عقب باجر مع جنطتين",
+    "expectedToolCalls": ["search_true_cost_flights"],
+    "expectedBehavior": "Understands Kuwaiti slang for 'the day after tomorrow' and 'two bags'.",
+    "checks": {
+      "language": "ar",
+      "dialect": "gulf",
+      "departureInDays": 2,
+      "criteria": { "originIata": "KWI", "destinationIata": "DXB", "checkedBags": 2 }
+    }
+  },
+  {
+    "id": "ahmed-05-egyptian-round-trip",
+    "category": "egyptian_ar_booking",
+    "phoneNumber": "whatsapp:+971509876543",
+    "userPrompt": "عايزة رحلة ذهاب وعودة من القاهرة لدبي يوم {{today+14}} والرجوع يوم {{today+21}} بشنطتين",
+    "expectedToolCalls": ["search_true_cost_flights"],
+    "expectedBehavior": "Searches the round trip, shows both directions, and replies in Egyptian Arabic.",
+    "checks": {
+      "language": "ar",
+      "dialect": "egyptian",
+      "departureInDays": 14,
+      "returnInDays": 21,
+      "criteria": { "originIata": "CAI", "destinationIata": "DXB", "checkedBags": 2 }
+    }
+  },
+  {
+    "id": "ahmed-06-true-cost-extra-bag",
+    "category": "true_cost_math",
+    "phoneNumber": "whatsapp:+971509876543",
+    "userPrompt": "Find me a direct flight from Dubai to London on {{today+14}} with 2 checked bags",
+    "expectedToolCalls": ["search_true_cost_flights"],
+    "expectedBehavior": "Quotes base fare + extra bag fee + $5 concierge fee, and the totals in the reply match the code.",
+    "checks": {
+      "language": "en",
+      "departureInDays": 14,
+      "conciergeFeeUsd": 5,
+      "criteria": { "originIata": "DXB", "destinationIata": "LHR", "checkedBags": 2, "nonStopOnly": true }
+    }
+  },
+  {
+    "id": "ahmed-07-true-cost-business",
+    "category": "true_cost_math",
+    "phoneNumber": "whatsapp:+971509876543",
+    "userPrompt": "Business class from Riyadh to Istanbul on {{today+14}} with 2 checked bags please",
+    "expectedToolCalls": ["search_true_cost_flights"],
+    "expectedBehavior": "Charges no concierge fee in business class, and the totals in the reply match the code.",
+    "checks": {
+      "language": "en",
+      "departureInDays": 14,
+      "conciergeFeeUsd": 0,
+      "criteria": { "originIata": "RUH", "destinationIata": "IST", "checkedBags": 2, "cabinClass": "business" }
+    }
+  }
+]

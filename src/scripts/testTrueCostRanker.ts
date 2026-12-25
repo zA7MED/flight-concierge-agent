@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseIsoDurationToMinutes,
   rankOffersByTrueCost,
+  rankOffersWithLiveBagFees,
   type RankableOffer,
 } from "../services/trueCostRanker.js";
 import type { SearchCriteria } from "../types.js";
@@ -55,6 +56,8 @@ function makeMockOffer(overrides: {
           {
             type: "baggage",
             total_amount: overrides.extraBagServiceAmount,
+            maximum_quantity: 1,
+            segment_ids: overrides.segments.map((_, i) => `seg_${i}`),
             metadata: { type: "checked" },
           },
         ]
@@ -62,7 +65,8 @@ function makeMockOffer(overrides: {
     slices: [
       {
         duration: overrides.sliceDuration ?? "PT7H00M",
-        segments: overrides.segments.map((seg) => ({
+        segments: overrides.segments.map((seg, i) => ({
+          id: `seg_${i}`,
           origin: { iata_code: seg.origin },
           destination: { iata_code: seg.destination },
           departing_at: seg.departingAt,
@@ -83,7 +87,42 @@ function makeMockOffer(overrides: {
   } as unknown as RankableOffer;
 }
 
-function runUnitTests() {
+/** Round trip DXB-LHR with no checked bags; each service is [price, segment ids, max quantity]. */
+function makeRoundTrip(
+  id: string,
+  totalAmount: string,
+  services?: Array<[string, string[], number]>
+): RankableOffer {
+  const segments = [
+    ["DXB", "LHR", "2026-12-07T08:00:00", "2026-12-07T12:00:00", "101"],
+    ["LHR", "DXB", "2026-12-14T14:00:00", "2026-12-15T01:00:00", "102"],
+  ].map(([origin, destination, departingAt, arrivingAt, flightNum]) => ({
+    origin,
+    destination,
+    departingAt,
+    arrivingAt,
+    flightNum,
+  }));
+  const [outbound, inbound] = segments.map(
+    (segment) => makeMockOffer({ id, totalAmount, segments: [segment] }).slices[0]
+  );
+  outbound.segments[0].id = "seg_out";
+  inbound.segments[0].id = "seg_back";
+
+  return {
+    ...makeMockOffer({ id, totalAmount, expiresAt: "2099-01-01T00:00:00Z", segments }),
+    slices: [outbound, inbound],
+    available_services: services?.map(([price, segmentIds, maxQuantity]) => ({
+      type: "baggage",
+      total_amount: price,
+      maximum_quantity: maxQuantity,
+      segment_ids: segmentIds,
+      metadata: { type: "checked" },
+    })),
+  } as unknown as RankableOffer;
+}
+
+async function runUnitTests() {
   // 1. ISO duration parser
   assert.equal(parseIsoDurationToMinutes("PT7H25M"), 445);
   assert.equal(parseIsoDurationToMinutes("P1DT2H"), 1560);
@@ -228,7 +267,124 @@ function runUnitTests() {
   assert.equal(businessNonStop[0].trueCost.conciergeFee, 0);
   assert.equal(businessNonStop[0].trueCost.totalTrueCost, 220);
 
-  console.log("All TrueCostRanker deterministic unit tests passed (6/6 assertions groups).");
+  // 4. Bag fees cover both directions of a round trip
+  const out = ["seg_out"];
+  const back = ["seg_back"];
+  const both = [...out, ...back];
+  const bagFee = (
+    services: Array<[string, string[], number]> | undefined,
+    checkedBags = 1
+  ) => {
+    const [flight] = rankOffersByTrueCost(
+      [makeRoundTrip("off_rt", "400.00", services)],
+      { ...criteria, checkedBags },
+      NOW_MS
+    );
+    return [flight.trueCost.mandatoryBagFee, flight.trueCost.bagFeeEstimated];
+  };
+
+  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1]]), [50, false]);
+  assert.deepEqual(bagFee([["45", both, 1]]), [45, false], "whole-trip bag bought once");
+  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1], ["45", both, 1]]), [45, false]);
+  assert.deepEqual(bagFee([["20", back, 1]]), [55, true], "outbound bag has no price");
+  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1]], 2), [120, true], "max quantity");
+  assert.deepEqual(bagFee(undefined), [70, true]);
+  assert.deepEqual(bagFee([], 0), [0, false]);
+
+  // 5. Round trips expose the return flight and keep outbound figures separate
+  const [roundTrip] = rankOffersByTrueCost(
+    [makeRoundTrip("off_rt", "400.00")],
+    criteria,
+    NOW_MS
+  );
+  assert.equal(roundTrip.flightNumber, "EK101");
+  assert.equal(roundTrip.durationMinutes, 420);
+  assert.deepEqual(roundTrip.returnFlight, {
+    flightNumber: "EK102",
+    originIata: "LHR",
+    destinationIata: "DXB",
+    departureTime: "2026-12-14T14:00:00",
+    arrivalTime: "2026-12-15T01:00:00",
+    durationMinutes: 420,
+    stops: 0,
+  });
+  assert.equal(ranked[0].returnFlight, undefined);
+
+  const impossible = makeRoundTrip("off_impossible", "100.00");
+  impossible.slices[1].segments[0].departing_at = "2026-12-07T11:00:00";
+  assert.deepEqual(
+    rankOffersByTrueCost([impossible], criteria, NOW_MS),
+    [],
+    "A return that leaves before the outbound lands is dropped"
+  );
+
+  // 6. Live bag prices replace the estimate and can change the winner; failed lookups keep it
+  const livePrices: Record<string, Array<[string, string[], number]>> = {
+    off_a: [["90", both, 1]],
+    off_b: [["10", both, 1]],
+  };
+  const live = await rankOffersWithLiveBagFees(
+    [
+      makeRoundTrip("off_a", "400.00"),
+      makeRoundTrip("off_b", "420.00"),
+      makeRoundTrip("off_c", "900.00"),
+    ],
+    criteria,
+    async (id) => {
+      if (!livePrices[id]) throw new Error("offer unavailable");
+      return makeRoundTrip(id, id === "off_a" ? "400.00" : "420.00", livePrices[id]);
+    }
+  );
+  assert.deepEqual(
+    live.map((f) => [f.offerId, f.trueCost.totalTrueCost, f.trueCost.bagFeeEstimated]),
+    [["off_b", 435, false], ["off_a", 495, false]]
+  );
+  const [unavailable] = await rankOffersWithLiveBagFees(
+    [makeRoundTrip("off_c", "900.00")],
+    criteria,
+    async () => {
+      throw new Error("offer unavailable");
+    }
+  );
+  assert.deepEqual(
+    [unavailable.trueCost.mandatoryBagFee, unavailable.trueCost.bagFeeEstimated],
+    [70, true]
+  );
+
+  // 7. Our USD fees are converted to the offer's currency, and ranking compares like with like
+  const direct = hiddenFeeConnecting.slices[0].segments.slice(0, 1).map((seg) => ({
+    origin: "DXB",
+    destination: "LHR",
+    departingAt: seg.departing_at,
+    arrivingAt: seg.arriving_at,
+  }));
+  const anyTime: SearchCriteria = { ...criteria, preferredTimeWindow: "any" };
+  const mixed = rankOffersByTrueCost(
+    [
+      makeMockOffer({ id: "off_usd", totalAmount: "300.00", segments: direct }),
+      makeMockOffer({ id: "off_aed", totalAmount: "800.00", currency: "AED", segments: direct }),
+      makeMockOffer({ id: "off_unknown", totalAmount: "1.00", currency: "XXX", segments: direct }),
+    ],
+    anyTime,
+    NOW_MS
+  );
+  assert.deepEqual(
+    mixed.map((f) => [f.offerId, f.trueCost.mandatoryBagFee, f.trueCost.conciergeFee, f.trueCost.totalTrueCost]),
+    [["off_aed", 128.54, 18.36, 946.9], ["off_usd", 35, 5, 340]]
+  );
+
+  // 8. Flights outside the requested time of day are flagged; no request means no flag
+  const flagged = rankOffersByTrueCost([hiddenFeeConnecting, directBagIncluded], criteria, NOW_MS);
+  assert.deepEqual(
+    flagged.map((f) => [f.offerId, f.outsidePreferredTime]),
+    [["off_direct_bag", false], ["off_hidden_fee", true]]
+  );
+  assert.equal(mixed[0].outsidePreferredTime, undefined);
+
+  console.log("All TrueCostRanker deterministic unit tests passed.");
 }
 
-runUnitTests();
+runUnitTests().catch((err) => {
+  console.error("TrueCostRanker test failed:", err);
+  process.exit(1);
+});

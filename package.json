@@ -12,6 +12,11 @@
     "test:duffel": "tsx src/scripts/testDuffelSearch.ts",
     "test:supabase": "tsx src/scripts/testSupabase.ts",
     "test:ranker": "tsx src/scripts/testTrueCostRanker.ts",
+    "test:refresh": "tsx src/scripts/testOfferRefresh.ts",
+    "test:evidence": "tsx src/scripts/testTravelerEvidence.ts",
+    "eval:search": "tsx src/scripts/runSearchEvals.ts",
+    "test:reply": "tsx src/scripts/testReplyCheck.ts",
+    "test:language": "tsx src/scripts/testLanguageAndDates.ts",
     "test:search": "tsx src/scripts/testSearchAgent.ts"
   },
   "dependencies": {

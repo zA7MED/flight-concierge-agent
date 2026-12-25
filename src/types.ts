@@ -45,10 +45,24 @@ export interface SearchCriteria {
 export interface TrueCostBreakdown {
   currency: string; // e.g., "USD" or "AED"
   baseFare: number;
-  mandatoryBagFee: number;
+  mandatoryBagFee: number; // Covers every direction of the trip
+  bagFeeEstimated?: boolean; // True when Duffel has no price for a needed bag and a fallback was used
   layoverPenaltyScore: number; // Used for ranking, not billed
   conciergeFee: number; // e.g., $5 flat economy fee (or $0 for VIP/Business)
   totalTrueCost: number; // Exact all-in price shown upfront
+}
+
+/**
+ * Return leg of a round trip
+ */
+export interface ReturnFlight {
+  flightNumber: string;
+  originIata: string;
+  destinationIata: string;
+  departureTime: string; // ISO timestamp
+  arrivalTime: string; // ISO timestamp
+  durationMinutes: number;
+  stops: number;
 }
 
 /**
@@ -65,8 +79,10 @@ export interface RankedFlight {
   destinationIata: string;
   departureTime: string; // ISO timestamp
   arrivalTime: string; // ISO timestamp
-  durationMinutes: number;
-  stops: number;
+  durationMinutes: number; // Outbound only
+  stops: number; // Outbound only
+  returnFlight?: ReturnFlight; // Present only for round trips
+  outsidePreferredTime?: boolean; // Set only when the traveler asked for a time of day
   checkedBagsIncluded: number;
   fareRules: {
     refundable: boolean;
@@ -74,7 +90,7 @@ export interface RankedFlight {
     changePenaltySummary: string;
   };
   trueCost: TrueCostBreakdown;
-  rankScore: number;
+  rankScore: number; // True Cost in USD + penalty points, so offers in any currency compare fairly
 }
 
 /**
@@ -141,9 +157,25 @@ export interface AgentSessionState {
  */
 export interface EvalTestCase {
   id: string;
-  category: "en_booking" | "gulf_ar_booking" | "true_cost_math" | "safety_gate" | "disruption_recovery";
+  category: "en_booking" | "gulf_ar_booking" | "egyptian_ar_booking" | "true_cost_math" | "safety_gate" | "disruption_recovery";
   userPrompt: string;
   expectedToolCalls: string[];
   mustNotCallTools?: string[];
   expectedBehavior: string;
+  phoneNumber?: string; // Seeded traveler who sends the messages
+  followUps?: string[]; // Later messages in the same conversation
+  checks?: SearchEvalChecks; // Cases with checks run in src/scripts/runSearchEvals.ts
+}
+
+/**
+ * Machine-checked expectations for an Agent 1 evaluation case
+ */
+export interface SearchEvalChecks {
+  language: SupportedLanguage;
+  dialect?: "gulf" | "egyptian";
+  asksFirst?: boolean; // The first message must get a question, not a search
+  departureInDays: number;
+  returnInDays?: number; // Omit for one-way; an unrequested return then fails the case
+  conciergeFeeUsd?: number;
+  criteria: Partial<SearchCriteria>;
 }

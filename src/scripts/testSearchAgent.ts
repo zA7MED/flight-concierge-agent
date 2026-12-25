@@ -45,6 +45,7 @@ async function runSuite() {
   assert.equal(s1.session.lastSearchCriteria?.originIata, "DXB");
   assert.equal(s1.session.lastSearchCriteria?.destinationIata, "LHR");
   assert.equal(s1.session.lastSearchCriteria?.checkedBags, 1);
+  assert.equal(s1.session.lastSearchCriteria?.returnDate, undefined, "S1 is one-way");
   assert.ok(s1.session.lastRankedFlights.length > 0, "Scenario 1 should persist ranked flights");
 
   // Scenario 2: English direct flight (Sara)
@@ -59,6 +60,7 @@ async function runSuite() {
   assert.equal(s2.session.lastSearchCriteria?.originIata, "DXB");
   assert.equal(s2.session.lastSearchCriteria?.destinationIata, "LHR");
   assert.equal(s2.session.lastSearchCriteria?.nonStopOnly, true);
+  assert.equal(s2.session.lastSearchCriteria?.returnDate, undefined, "S2 is one-way");
   assert.ok(s2.session.lastRankedFlights.length > 0, "Scenario 2 should persist ranked flights");
 
   // Scenario 3: Multi-turn Gulf Arabic slot-filling (Ahmed)
@@ -78,6 +80,7 @@ async function runSuite() {
   assert.equal(turn2.session.lastSearchCriteria?.originIata, "RUH");
   assert.equal(turn2.session.lastSearchCriteria?.destinationIata, "IST");
   assert.equal(turn2.session.lastSearchCriteria?.checkedBags, 0);
+  assert.equal(turn2.session.lastSearchCriteria?.returnDate, undefined, "S3 is one-way");
   assert.ok(turn2.session.lastRankedFlights.length > 0, "Scenario 3 should persist ranked flights");
 
   // Scenario 4: Egyptian Arabic (Sara - Egypt -> Dubai)
@@ -93,6 +96,7 @@ async function runSuite() {
   assert.equal(s4.session.lastSearchCriteria?.destinationIata, "DXB");
   assert.equal(s4.session.lastSearchCriteria?.nonStopOnly, true);
   assert.equal(s4.session.lastSearchCriteria?.checkedBags, 1);
+  assert.equal(s4.session.lastSearchCriteria?.returnDate, undefined, "S4 is one-way");
   assert.equal(s4.session.lastSearchCriteria?.preferredTimeWindow, "evening");
   assert.ok(s4.session.lastRankedFlights.length > 0, "Scenario 4 should persist ranked flights");
 

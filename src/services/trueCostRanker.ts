@@ -1,8 +1,10 @@
 // src/services/trueCostRanker.ts
 import type { Offer } from "@duffel/api/types";
+import { getUnitsPerUsd } from "../config/currency.js";
 import type {
   CabinClass,
   RankedFlight,
+  ReturnFlight,
   SearchCriteria,
   TrueCostBreakdown,
 } from "../types.js";
@@ -17,6 +19,13 @@ const STOP_PENALTY_SCORE = 25;
 const LONG_LAYOVER_THRESHOLD_MINS = 180;
 const LONG_LAYOVER_EXTRA_PENALTY = 20;
 const TIME_WINDOW_MISMATCH_PENALTY = 15;
+const TOP_RESULTS = 2;
+const BAG_PRICING_SHORTLIST = 6;
+const BAG_PRICING_MAX_ROUNDS = 2;
+const BAG_PRICING_TIMEOUT_MS = 3_000;
+
+type OfferSlice = RankableOffer["slices"][number];
+type ScoredFlight = Omit<RankedFlight, "rank">;
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
@@ -42,12 +51,12 @@ export function parseIsoDurationToMinutes(isoDuration: string | null): number {
 }
 
 /**
- * Returns the minimum number of checked bags included across all segments of the offer.
+ * Returns the minimum number of checked bags included across all segments of the given slices.
  */
-function getIncludedCheckedBags(offer: RankableOffer): number {
+function getIncludedCheckedBags(slices: OfferSlice[]): number {
   let minIncluded = Infinity;
 
-  for (const slice of offer.slices) {
+  for (const slice of slices) {
     for (const segment of slice.segments) {
       for (const pax of segment.passengers) {
         const checkedQty = (pax.baggages ?? [])
@@ -63,20 +72,101 @@ function getIncludedCheckedBags(offer: RankableOffer): number {
   return Number.isFinite(minIncluded) ? minIncluded : 0;
 }
 
-/**
- * Determines the fee per additional checked bag from Duffel available_services or uses fallback.
- */
-function getExtraCheckedBagUnitFee(offer: RankableOffer): number {
-  const bagService = offer.available_services?.find(
-    (svc) => svc.type === "baggage" && svc.metadata?.type === "checked"
-  );
-  if (bagService) {
-    const parsed = Number(bagService.total_amount);
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      return parsed;
-    }
+interface CheckedBagService {
+  price: number;
+  maxQuantity: number;
+  segmentIds: string[];
+}
+
+function getCheckedBagServices(offer: RankableOffer): CheckedBagService[] {
+  const services: CheckedBagService[] = [];
+  for (const svc of offer.available_services ?? []) {
+    if (svc.type !== "baggage" || svc.metadata?.type !== "checked") continue;
+    const price = Number(svc.total_amount);
+    if (!Number.isFinite(price) || price < 0) continue;
+    services.push({
+      price,
+      maxQuantity: svc.maximum_quantity,
+      segmentIds: svc.segment_ids,
+    });
   }
-  return DEFAULT_CHECKED_BAG_FEE_USD;
+  return services.sort((a, b) => a.price - b.price);
+}
+
+/**
+ * Buys the cheapest bags first, respecting each service's maximum quantity.
+ */
+function quoteBags(
+  services: CheckedBagService[],
+  bagsNeeded: number
+): { cost: number; unpriced: number } {
+  let cost = 0;
+  let unpriced = bagsNeeded;
+  for (const svc of services) {
+    const quantity = Math.min(unpriced, svc.maxQuantity);
+    cost += quantity * svc.price;
+    unpriced -= quantity;
+  }
+  return { cost, unpriced };
+}
+
+/**
+ * Prices the missing checked bags for every direction of the trip. Airlines sell bags
+ * per direction or for the whole trip; bags Duffel cannot price use the fallback fee
+ * (in the offer's currency) and mark the result as estimated.
+ */
+function computeBagFee(
+  offer: RankableOffer,
+  requestedBags: number,
+  fallbackBagFee: number
+): { fee: number; estimated: boolean } {
+  const shortSlices = offer.slices
+    .map((slice) => ({
+      segmentIds: slice.segments.map((seg) => seg.id),
+      missing: Math.max(0, requestedBags - getIncludedCheckedBags([slice])),
+    }))
+    .filter((slice) => slice.missing > 0);
+
+  if (shortSlices.length === 0) {
+    return { fee: 0, estimated: false };
+  }
+
+  const services = getCheckedBagServices(offer);
+
+  let perDirectionCost = 0;
+  let unpriced = 0;
+  for (const { segmentIds, missing } of shortSlices) {
+    const quote = quoteBags(
+      services.filter(
+        (svc) =>
+          segmentIds.every((id) => svc.segmentIds.includes(id)) &&
+          svc.segmentIds.every((id) => segmentIds.includes(id))
+      ),
+      missing
+    );
+    perDirectionCost += quote.cost;
+    unpriced += quote.unpriced;
+  }
+
+  const allSegmentIds = shortSlices.flatMap((slice) => slice.segmentIds);
+  const wholeTrip = quoteBags(
+    services.filter((svc) =>
+      allSegmentIds.every((id) => svc.segmentIds.includes(id))
+    ),
+    Math.max(...shortSlices.map((slice) => slice.missing))
+  );
+
+  if (
+    wholeTrip.unpriced === 0 &&
+    (unpriced > 0 || wholeTrip.cost < perDirectionCost)
+  ) {
+    return { fee: round2(wholeTrip.cost), estimated: false };
+  }
+
+  return {
+    fee: round2(perDirectionCost + unpriced * fallbackBagFee),
+    estimated: unpriced > 0,
+  };
 }
 
 /**
@@ -121,7 +211,7 @@ function matchesPreferredTimeWindow(
   return true;
 }
 
-function getConciergeFee(cabinClass: CabinClass): number {
+function getConciergeFeeUsd(cabinClass: CabinClass): number {
   if (cabinClass === "business" || cabinClass === "first") {
     return 0;
   }
@@ -147,6 +237,174 @@ function buildFareRulesSummary(offer: RankableOffer): RankedFlight["fareRules"] 
   };
 }
 
+function countStops(slice: OfferSlice): number {
+  return Math.max(0, slice.segments.length - 1);
+}
+
+/**
+ * Describes one direction of the trip.
+ */
+function buildLeg(
+  slice: OfferSlice,
+  fallbackAirlineIata: string,
+  fallbackOrigin: string,
+  fallbackDestination: string
+): ReturnFlight {
+  const firstSeg = slice.segments[0];
+  const lastSeg = slice.segments[slice.segments.length - 1];
+
+  return {
+    flightNumber: `${firstSeg.marketing_carrier.iata_code ?? fallbackAirlineIata}${firstSeg.marketing_carrier_flight_number}`,
+    originIata: firstSeg.origin.iata_code ?? fallbackOrigin.toUpperCase(),
+    destinationIata:
+      lastSeg.destination.iata_code ?? fallbackDestination.toUpperCase(),
+    departureTime: firstSeg.departing_at,
+    arrivalTime: lastSeg.arriving_at,
+    durationMinutes:
+      parseIsoDurationToMinutes(slice.duration) ||
+      Math.max(
+        0,
+        Math.round(
+          (Date.parse(lastSeg.arriving_at) - Date.parse(firstSeg.departing_at)) /
+            60000
+        )
+      ),
+    stops: countStops(slice),
+  };
+}
+
+/**
+ * Detects round trips whose return departs before the outbound lands. Both times are local
+ * to the destination, so they compare directly.
+ */
+function returnsBeforeArrival(offer: RankableOffer): boolean {
+  const [outbound, inbound] = offer.slices;
+  if (!inbound) return false;
+  const landsAt = outbound.segments[outbound.segments.length - 1].arriving_at;
+  return Date.parse(inbound.segments[0].departing_at) <= Date.parse(landsAt);
+}
+
+/**
+ * Filters unusable offers and scores the rest, best first.
+ */
+function scoreOffers(
+  offers: RankableOffer[],
+  criteria: SearchCriteria,
+  nowMs: number
+): ScoredFlight[] {
+  const validOffers = offers.filter((offer) => {
+    if (offer.partial) return false;
+    if (getUnitsPerUsd(offer.total_currency) === null) {
+      console.warn(
+        `[TrueCostRanker] Skipped offer ${offer.id}: unsupported currency '${offer.total_currency}'.`
+      );
+      return false;
+    }
+    const expiresMs = Date.parse(offer.expires_at);
+    if (Number.isFinite(expiresMs) && expiresMs <= nowMs) return false;
+    if (
+      offer.slices.length === 0 ||
+      offer.slices.some((slice) => slice.segments.length === 0)
+    ) {
+      return false;
+    }
+    if (returnsBeforeArrival(offer)) return false;
+    if (criteria.nonStopOnly && offer.slices.some((s) => countStops(s) > 0)) {
+      return false;
+    }
+    return true;
+  });
+
+  const scored = validOffers.map((offer) => {
+    const unitsPerUsd = getUnitsPerUsd(offer.total_currency) ?? 1;
+    const [outboundSlice, returnSlice] = offer.slices;
+    const firstSeg = outboundSlice.segments[0];
+
+    const baseFare = round2(Number(offer.total_amount));
+    const checkedBagsIncluded = getIncludedCheckedBags(offer.slices);
+    const { fee: mandatoryBagFee, estimated: bagFeeEstimated } = computeBagFee(
+      offer,
+      criteria.checkedBags,
+      DEFAULT_CHECKED_BAG_FEE_USD * unitsPerUsd
+    );
+
+    const totalStops = offer.slices.reduce(
+      (sum, slice) => sum + countStops(slice),
+      0
+    );
+    const layovers = getLayoverDurationsMinutes(offer);
+    const longLayovers = layovers.filter(
+      (mins) => mins > LONG_LAYOVER_THRESHOLD_MINS
+    ).length;
+
+    const outsidePreferredTime = !matchesPreferredTimeWindow(
+      firstSeg.departing_at,
+      criteria.preferredTimeWindow
+    );
+    const timeWindowPenalty = outsidePreferredTime
+      ? TIME_WINDOW_MISMATCH_PENALTY
+      : 0;
+
+    const layoverPenaltyScore = round2(
+      totalStops * STOP_PENALTY_SCORE +
+        longLayovers * LONG_LAYOVER_EXTRA_PENALTY +
+        timeWindowPenalty
+    );
+
+    const conciergeFee = round2(
+      getConciergeFeeUsd(criteria.cabinClass) * unitsPerUsd
+    );
+    const totalTrueCost = round2(baseFare + mandatoryBagFee + conciergeFee);
+    const rankScore = round2(totalTrueCost / unitsPerUsd + layoverPenaltyScore);
+
+    const trueCost: TrueCostBreakdown = {
+      currency: offer.total_currency,
+      baseFare,
+      mandatoryBagFee,
+      bagFeeEstimated,
+      layoverPenaltyScore,
+      conciergeFee,
+      totalTrueCost,
+    };
+
+    const airlineIata =
+      offer.owner.iata_code ?? firstSeg.marketing_carrier.iata_code ?? "";
+    const outbound = buildLeg(
+      outboundSlice,
+      airlineIata,
+      criteria.originIata,
+      criteria.destinationIata
+    );
+
+    return {
+      offerId: offer.id,
+      offerExpiresAt: offer.expires_at,
+      airlineName: offer.owner.name,
+      airlineIata,
+      ...outbound,
+      ...(returnSlice
+        ? {
+            returnFlight: buildLeg(
+              returnSlice,
+              airlineIata,
+              criteria.destinationIata,
+              criteria.originIata
+            ),
+          }
+        : {}),
+      ...(criteria.preferredTimeWindow && criteria.preferredTimeWindow !== "any"
+        ? { outsidePreferredTime }
+        : {}),
+      checkedBagsIncluded,
+      fareRules: buildFareRulesSummary(offer),
+      trueCost,
+      rankScore,
+    };
+  });
+
+  return scored.sort((a, b) => a.rankScore - b.rankScore);
+}
+
 /**
  * Deterministically ranks raw Duffel offers by True Cost + layover/time penalties
  * and returns the Top 2 RankedFlight options (matching RankedFlight.rank: 1 | 2).
@@ -156,109 +414,88 @@ export function rankOffersByTrueCost(
   criteria: SearchCriteria,
   nowMs: number = Date.now()
 ): RankedFlight[] {
-  const validOffers = offers.filter((offer) => {
-    if (offer.partial) return false;
-    const expiresMs = Date.parse(offer.expires_at);
-    if (Number.isFinite(expiresMs) && expiresMs <= nowMs) return false;
-    if (offer.slices.length === 0 || offer.slices[0].segments.length === 0) {
-      return false;
-    }
-    if (criteria.nonStopOnly) {
-      const stops = offer.slices.reduce(
-        (sum, slice) => sum + Math.max(0, slice.segments.length - 1),
-        0
-      );
-      if (stops > 0) return false;
-    }
-    return true;
-  });
+  return scoreOffers(offers, criteria, nowMs)
+    .slice(0, TOP_RESULTS)
+    .map((item, idx) => ({ rank: (idx + 1) as 1 | 2, ...item }));
+}
 
-  const scored = validOffers.map((offer) => {
-    const firstSlice = offer.slices[0];
-    const firstSeg = firstSlice.segments[0];
-    const lastSeg = firstSlice.segments[firstSlice.segments.length - 1];
+/**
+ * Finds offers for the same flight(s) as a previously ranked option, with the same or
+ * better included bags and fare rules.
+ */
+export function findSameFlightOffers(
+  offers: RankableOffer[],
+  selected: RankedFlight,
+  criteria: SearchCriteria,
+  nowMs: number = Date.now()
+): RankableOffer[] {
+  const matchingIds = new Set(
+    scoreOffers(offers, criteria, nowMs)
+      .filter(
+        (f) =>
+          f.airlineIata === selected.airlineIata &&
+          f.flightNumber === selected.flightNumber &&
+          f.departureTime === selected.departureTime &&
+          f.returnFlight?.flightNumber === selected.returnFlight?.flightNumber &&
+          f.returnFlight?.departureTime === selected.returnFlight?.departureTime &&
+          f.checkedBagsIncluded >= selected.checkedBagsIncluded &&
+          (f.fareRules.refundable || !selected.fareRules.refundable) &&
+          (f.fareRules.changeable || !selected.fareRules.changeable)
+      )
+      .map((f) => f.offerId)
+  );
+  return offers.filter((offer) => matchingIds.has(offer.id));
+}
 
-    const baseFare = round2(Number(offer.total_amount));
-    const checkedBagsIncluded = getIncludedCheckedBags(offer);
-    const missingBags = Math.max(0, criteria.checkedBags - checkedBagsIncluded);
-    const mandatoryBagFee = round2(missingBags * getExtraCheckedBagUnitFee(offer));
+async function fetchWithTimeout(
+  offerId: string,
+  fetchOffer: (offerId: string) => Promise<RankableOffer>
+): Promise<RankableOffer | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      fetchOffer(offerId),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), BAG_PRICING_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-    const stops = offer.slices.reduce(
-      (sum, slice) => sum + Math.max(0, slice.segments.length - 1),
-      0
+/**
+ * Ranks offers using real airline bag prices. Duffel search results omit bag prices, so
+ * the leading offers that need extra bags are re-fetched one by one before the final
+ * ranking. An offer that cannot be fetched keeps its estimated bag fee.
+ */
+export async function rankOffersWithLiveBagFees(
+  offers: RankableOffer[],
+  criteria: SearchCriteria,
+  fetchOffer: (offerId: string) => Promise<RankableOffer>
+): Promise<RankedFlight[]> {
+  const offersById = new Map(offers.map((offer) => [offer.id, offer]));
+  const attempted = new Set<string>();
+
+  for (let round = 0; round < BAG_PRICING_MAX_ROUNDS; round++) {
+    const needsPricing = (flight: ScoredFlight) =>
+      flight.trueCost.bagFeeEstimated && !attempted.has(flight.offerId);
+    const leaders = scoreOffers([...offersById.values()], criteria, Date.now());
+    if (!leaders.slice(0, TOP_RESULTS).some(needsPricing)) break;
+
+    await Promise.all(
+      leaders
+        .slice(0, BAG_PRICING_SHORTLIST)
+        .filter(needsPricing)
+        .map(async ({ offerId }) => {
+          attempted.add(offerId);
+          const priced = await fetchWithTimeout(offerId, fetchOffer);
+          if (priced) offersById.set(offerId, priced);
+        })
     );
-    const layovers = getLayoverDurationsMinutes(offer);
-    const longLayovers = layovers.filter(
-      (mins) => mins > LONG_LAYOVER_THRESHOLD_MINS
-    ).length;
+  }
 
-    const timeWindowPenalty = matchesPreferredTimeWindow(
-      firstSeg.departing_at,
-      criteria.preferredTimeWindow
-    )
-      ? 0
-      : TIME_WINDOW_MISMATCH_PENALTY;
-
-    const layoverPenaltyScore = round2(
-      stops * STOP_PENALTY_SCORE +
-        longLayovers * LONG_LAYOVER_EXTRA_PENALTY +
-        timeWindowPenalty
-    );
-
-    const conciergeFee = getConciergeFee(criteria.cabinClass);
-    const totalTrueCost = round2(baseFare + mandatoryBagFee + conciergeFee);
-    const rankScore = round2(totalTrueCost + layoverPenaltyScore);
-
-    const trueCost: TrueCostBreakdown = {
-      currency: offer.total_currency,
-      baseFare,
-      mandatoryBagFee,
-      layoverPenaltyScore,
-      conciergeFee,
-      totalTrueCost,
-    };
-
-    const durationMinutes =
-      offer.slices.reduce(
-        (sum, slice) => sum + parseIsoDurationToMinutes(slice.duration),
-        0
-      ) ||
-      Math.max(
-        0,
-        Math.round(
-          (Date.parse(lastSeg.arriving_at) - Date.parse(firstSeg.departing_at)) /
-            60000
-        )
-      );
-
-    const airlineIata =
-      offer.owner.iata_code ?? firstSeg.marketing_carrier.iata_code ?? "";
-    const flightNumber = `${firstSeg.marketing_carrier.iata_code ?? airlineIata}${firstSeg.marketing_carrier_flight_number}`;
-
-    return {
-      offerId: offer.id,
-      offerExpiresAt: offer.expires_at,
-      airlineName: offer.owner.name,
-      airlineIata,
-      flightNumber,
-      originIata: firstSeg.origin.iata_code ?? criteria.originIata.toUpperCase(),
-      destinationIata:
-        lastSeg.destination.iata_code ?? criteria.destinationIata.toUpperCase(),
-      departureTime: firstSeg.departing_at,
-      arrivalTime: lastSeg.arriving_at,
-      durationMinutes,
-      stops,
-      checkedBagsIncluded,
-      fareRules: buildFareRulesSummary(offer),
-      trueCost,
-      rankScore,
-    };
-  });
-
-  scored.sort((a, b) => a.rankScore - b.rankScore);
-
-  return scored.slice(0, 2).map((item, idx) => ({
-    rank: (idx + 1) as 1 | 2,
-    ...item,
-  }));
+  return rankOffersByTrueCost([...offersById.values()], criteria);
 }
