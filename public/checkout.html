@@ -801,6 +801,34 @@
       document.getElementById("errorState").classList.remove("hidden");
     }
 
+    function formatWhatsAppMarkupToHtml(rawText) {
+      const escaped = String(rawText)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+      return escaped
+        .replace(/\*([^*]+)\*/g, "<strong>$1</strong>")
+        .replace(/_([^_]+)_/g, "<em>$1</em>");
+    }
+
+    function formatChangeRule(summary) {
+      if (currentLang !== "ar" || !summary) return summary;
+      if (/^Changes not permitted$/i.test(summary.trim())) {
+        return "التغيير غير مسموح حسب شروط التذكرة.";
+      }
+      if (/^Changeable with no airline fee$/i.test(summary.trim())) {
+        return "التغيير مسموح بدون رسوم من شركة الطيران.";
+      }
+      const feeMatch = summary.match(/Changeable \(([^)]+) fee\)/i);
+      if (feeMatch) {
+        return `التغيير مسموح (رسوم ${feeMatch[1]}).`;
+      }
+      return summary;
+    }
+
     function showConfirmed(orderData) {
       const dict = I18N[currentLang];
       if (countdownInterval) clearInterval(countdownInterval);
@@ -818,7 +846,9 @@
       waPill.className = orderData.whatsappDelivered ? "pill pill-emerald" : "pill pill-slate";
 
       if (orderData.upsellMessage) {
-        document.getElementById("upsellText").textContent = orderData.upsellMessage;
+        document.getElementById("upsellText").innerHTML = formatWhatsAppMarkupToHtml(
+          orderData.upsellMessage
+        );
         document.getElementById("upsellBox").classList.remove("hidden");
       }
 
@@ -884,7 +914,9 @@
       document.getElementById("refundRuleText").textContent = flight.fareRules.refundable
         ? dict.refundAllowedText
         : dict.refundDisallowedText;
-      document.getElementById("changeRuleText").textContent = flight.fareRules.changePenaltySummary;
+      document.getElementById("changeRuleText").textContent = formatChangeRule(
+        flight.fareRules.changePenaltySummary
+      );
 
       document.getElementById("baseFareValue").textContent = formatMoney(tc.baseFare, tc.currency);
       document.getElementById("bagFeeValue").textContent = formatMoney(tc.mandatoryBagFee, tc.currency);
