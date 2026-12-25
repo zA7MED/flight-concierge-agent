@@ -1,0 +1,177 @@
+// src/services/conversationOrchestrator.ts
+import type { AgentInputItem } from "@openai/agents";
+import {
+  runBookingAgentWithSession,
+  type BookingAgentTurnResult,
+} from "../agents/bookingAgent.js";
+import {
+  runSearchAgentTurn,
+  type SearchAgentTurnResult,
+} from "../agents/searchAgent.js";
+import { getOrCreateSession, upsertSession } from "../config/supabase.js";
+import {
+  appendConversationTurn,
+  clearConversationHistory,
+  loadConversationHistory,
+} from "./sessionHistory.js";
+import type { AgentRole, AgentSessionState } from "../types.js";
+
+export interface OrchestratorResult {
+  reply: string;
+  routedAgent: AgentRole;
+  session: AgentSessionState;
+  latencyMs: number;
+  modelUsed?: string;
+}
+
+export interface OrchestratorDeps {
+  getOrCreateSession: (phoneNumber: string) => Promise<AgentSessionState>;
+  upsertSession: (session: AgentSessionState) => Promise<AgentSessionState>;
+  loadHistory: (phoneNumber: string) => Promise<AgentInputItem[]>;
+  appendTurn: (
+    phoneNumber: string,
+    role: "user" | "assistant",
+    agent: AgentRole,
+    content: string
+  ) => Promise<void>;
+  clearHistory: (phoneNumber: string) => Promise<void>;
+  runSearchAgent: (
+    phoneNumber: string,
+    userMessage: string,
+    history: AgentInputItem[]
+  ) => Promise<SearchAgentTurnResult>;
+  runBookingAgent: (
+    session: AgentSessionState,
+    userMessage: string,
+    history: AgentInputItem[]
+  ) => Promise<BookingAgentTurnResult>;
+}
+
+const defaultOrchestratorDeps: OrchestratorDeps = {
+  getOrCreateSession,
+  upsertSession,
+  loadHistory: loadConversationHistory,
+  appendTurn: appendConversationTurn,
+  clearHistory: clearConversationHistory,
+  runSearchAgent: runSearchAgentTurn,
+  runBookingAgent: (session, msg, history) =>
+    runBookingAgentWithSession(session, msg, history),
+};
+
+const RESET_PATTERN =
+  /^(reset|restart|start over|new session|ابدأ من جديد|ابدا من جديد|إعادة|اعادة)$/i;
+
+const EXPLICIT_NEW_SEARCH_PATTERN =
+  /\b(search again|new search|find another|different flight|refresh (prices|fares|offers)|another date|change destination|fly to|flights? from)\b|(ابحث|بحث جديد|رحلة تانية|رحلة ثانية|رحله ثانيه|تحديث الأسعار|غير الوجهة|شوفلي رحلة|ابي رحلة|أبغى رحلة|عايز طيارة|عاوز طيارة|عايز رحلة)/i;
+
+const BOOKING_SELECTION_PATTERN =
+  /^(\s*[12]\s*|[١٢]\s*)$|\b(option|opt|choice|pick|select|book|confirm|checkout|payment|pay|link|pnr|refund|refundable|cancel|cancellation|change fee|fare rules?|proceed|take (it|option|number|the first|the second)|first one|second one|off_[a-z0-9]+)\b|(الخيار|خيار|الأول|الاول|الأولى|الاولى|الثاني|الثانى|الثانية|التانية|احجز|تأكيد|تاكيد|رابط|الدفع|شروط|استرجاع|إلغاء|الغاء|تغيير|رسوم التغيير|ابغى 1|أبغى 1|ابغى 2|أبغى 2|ابي 1|ابي 2|عايز 1|عايز 2|اختار)/i;
+
+/**
+ * Deterministic router that decides whether a WhatsApp turn belongs to
+ * Agent 1 (Search & True-Cost) or Agent 2 (Booking & Safety Gate).
+ */
+export function decideTargetAgent(
+  session: AgentSessionState,
+  userMessage: string
+): "search_agent" | "booking_agent" {
+  const text = userMessage.trim();
+  const hasRankedFlights = session.lastRankedFlights.length > 0;
+
+  // Explicit request for a fresh search or route change always routes back to Agent 1
+  if (EXPLICIT_NEW_SEARCH_PATTERN.test(text)) {
+    return "search_agent";
+  }
+
+  // Direct offer ID or flight number reference from current options routes to Agent 2
+  if (hasRankedFlights) {
+    const normalizedUpper = text.toUpperCase();
+    const mentionsKnownFlight = session.lastRankedFlights.some(
+      (f) =>
+        normalizedUpper.includes(f.flightNumber.toUpperCase()) ||
+        text.includes(f.offerId)
+    );
+    if (mentionsKnownFlight || BOOKING_SELECTION_PATTERN.test(text)) {
+      return "booking_agent";
+    }
+
+    // Preserve active Agent 2 handoff context across follow-up booking turns
+    if (session.activeAgent === "booking_agent") {
+      return "booking_agent";
+    }
+  }
+
+  return "search_agent";
+}
+
+/**
+ * Orchestrates multi-turn WhatsApp conversations with Supabase session + history persistence,
+ * ensuring Agent 1 -> Agent 2 handoffs never lose conversation context.
+ */
+export async function handleIncomingUserMessage(
+  phoneNumber: string,
+  userMessage: string,
+  deps: OrchestratorDeps = defaultOrchestratorDeps
+): Promise<OrchestratorResult> {
+  const startedAt = Date.now();
+  const trimmed = userMessage.trim();
+  const session = await deps.getOrCreateSession(phoneNumber);
+
+  // Explicit session reset command
+  if (RESET_PATTERN.test(trimmed)) {
+    const isArabic = /[\u0600-\u06FF]/.test(trimmed) || session.language === "ar";
+    session.activeAgent = "search_agent";
+    session.lastSearchCriteria = null;
+    session.lastRankedFlights = [];
+    session.activeCheckoutSessionId = null;
+    await deps.upsertSession(session);
+    await deps.clearHistory(phoneNumber);
+
+    return {
+      reply: isArabic
+        ? "تم بدء محادثة جديدة ✈️ أخبرني من أين وإلى أين تود السفر ومتى؟"
+        : "Fresh session started ✈️ Where would you like to fly from, to, and on what date?",
+      routedAgent: "search_agent",
+      session,
+      latencyMs: Date.now() - startedAt,
+    };
+  }
+
+  const targetAgent = decideTargetAgent(session, trimmed);
+  const history = await deps.loadHistory(phoneNumber);
+
+  // Persist agent transition before executing turn so state stays consistent on handoff
+  if (session.activeAgent !== targetAgent) {
+    session.activeAgent = targetAgent;
+    if (targetAgent === "search_agent") {
+      session.activeCheckoutSessionId = null;
+    }
+    await deps.upsertSession(session);
+  }
+
+  if (targetAgent === "booking_agent") {
+    const result = await deps.runBookingAgent(session, trimmed, history);
+    await deps.appendTurn(phoneNumber, "user", "booking_agent", trimmed);
+    await deps.appendTurn(phoneNumber, "assistant", "booking_agent", result.reply);
+
+    return {
+      reply: result.reply,
+      routedAgent: "booking_agent",
+      session: result.session,
+      latencyMs: Date.now() - startedAt,
+      modelUsed: result.modelUsed,
+    };
+  }
+
+  const result = await deps.runSearchAgent(phoneNumber, trimmed, history);
+  await deps.appendTurn(phoneNumber, "user", "search_agent", trimmed);
+  await deps.appendTurn(phoneNumber, "assistant", "search_agent", result.reply);
+
+  return {
+    reply: result.reply,
+    routedAgent: "search_agent",
+    session: result.session,
+    latencyMs: Date.now() - startedAt,
+    modelUsed: result.modelUsed,
+  };
+}
