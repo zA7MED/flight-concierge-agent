@@ -711,6 +711,48 @@ async function testExpressHttpEndToEnd() {
     assert.equal(metaStatusRes.status, 200);
     assert.equal(metaOutboundMessages.length, 2);
 
+    // 5d. Vercel serverless await-before-ack mode: reply is delivered BEFORE HTTP 200 returns
+    const prevVercel = process.env.VERCEL;
+    process.env.VERCEL = "1";
+    try {
+      const serverlessRes = await fetch(`${base}/webhook/whatsapp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          object: "whatsapp_business_account",
+          entry: [
+            {
+              changes: [
+                {
+                  field: "messages",
+                  value: {
+                    messages: [
+                      {
+                        id: "wamid.vercel_sync_003",
+                        from: "201012345678",
+                        type: "text",
+                        text: { body: "Option 2" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      assert.equal(serverlessRes.status, 200);
+      assert.equal(
+        metaOutboundMessages.length,
+        3,
+        "In Vercel serverless mode, Meta outbound must complete BEFORE returning HTTP 200"
+      );
+      assert.ok(metaOutboundMessages[2].body.includes("Option 2"));
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+    }
+
     // 6. Checkout HTML page served cleanly
     const htmlRes = await fetch(`${base}/checkout/${activeToken}`);
     assert.equal(htmlRes.status, 200);

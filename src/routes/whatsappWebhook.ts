@@ -55,7 +55,19 @@ function maskPhone(phone: string): string {
   return `${phone.slice(0, phone.length - 4).replace(/\d/g, "*")}${phone.slice(-4)}`;
 }
 
+function shouldAwaitBeforeAck(): boolean {
+  const explicit = process.env.WHATSAPP_AWAIT_BEFORE_ACK?.trim().toLowerCase();
+  if (explicit === "true") return true;
+  if (explicit === "false") return false;
+  // On Vercel / Lambda serverless, un-awaited background tasks get frozen once res.send() completes
+  return Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
 function shouldUseAsyncMode(req: Request, deps: WhatsAppWebhookDeps): boolean {
+  if (shouldAwaitBeforeAck()) {
+    return false;
+  }
+
   const queryMode =
     typeof req.query.mode === "string" ? req.query.mode.toLowerCase() : "";
   if (queryMode === "sync") return false;
@@ -182,51 +194,68 @@ export function createWhatsAppWebhookRouter(
 
       const inboundMessages = extractMetaInboundMessages(req.body);
 
-      // Meta expects fast HTTP 200 acknowledgement (< 5s) before async processing
-      res.status(200).json({ ok: true, received: inboundMessages.length });
-      const ackLatencyMs = Date.now() - receivedAt;
-
       if (inboundMessages.length === 0) {
+        res.status(200).json({ ok: true, received: 0 });
         return;
       }
 
-      console.info(
-        `[WhatsAppWebhook] Meta inbound count=${inboundMessages.length} ackLatencyMs=${ackLatencyMs}`
-      );
-
-      for (const msg of inboundMessages) {
+      const uniqueMessages = inboundMessages.filter((msg) => {
         if (isDuplicateMetaMessage(msg.messageId)) {
           console.info(
             `[WhatsAppWebhook] Skipping duplicate Meta messageId=${msg.messageId}`
           );
-          continue;
+          return false;
         }
+        return true;
+      });
 
-        void (async () => {
-          try {
-            if (msg.type !== "text" || !msg.textBody) {
-              const reply = buildVoiceNoteUnsupportedReply("");
-              await sendMetaReply(msg.from, reply);
-              return;
+      const processAllMetaMessages = async () => {
+        await Promise.all(
+          uniqueMessages.map(async (msg) => {
+            try {
+              if (msg.type !== "text" || !msg.textBody) {
+                const reply = buildVoiceNoteUnsupportedReply("");
+                await sendMetaReply(msg.from, reply);
+                return;
+              }
+
+              console.info(
+                `[WhatsAppWebhook] Meta processing id=${msg.messageId} from=${maskPhone(msg.from)} chars=${msg.textBody.length}`
+              );
+              const result = await deps.handleMessage(msg.from, msg.textBody);
+              const delivery = await sendMetaReply(msg.from, result.reply);
+              console.info(
+                `[WhatsAppWebhook] Meta completed id=${msg.messageId} agent=${result.routedAgent} totalLatencyMs=${Date.now() - receivedAt} delivered=${delivery.sent}`
+              );
+            } catch (err) {
+              const errMsg = err instanceof Error ? err.message : String(err);
+              console.error(
+                `[WhatsAppWebhook] Meta processing failed id=${msg.messageId}: ${errMsg}`
+              );
+              await sendMetaReply(msg.from, buildFallbackErrorReply(msg.textBody));
             }
+          })
+        );
+      };
 
-            console.info(
-              `[WhatsAppWebhook] Meta processing id=${msg.messageId} from=${maskPhone(msg.from)} chars=${msg.textBody.length}`
-            );
-            const result = await deps.handleMessage(msg.from, msg.textBody);
-            const delivery = await sendMetaReply(msg.from, result.reply);
-            console.info(
-              `[WhatsAppWebhook] Meta completed id=${msg.messageId} agent=${result.routedAgent} totalLatencyMs=${Date.now() - receivedAt} delivered=${delivery.sent}`
-            );
-          } catch (err) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            console.error(
-              `[WhatsAppWebhook] Meta processing failed id=${msg.messageId}: ${errMsg}`
-            );
-            await sendMetaReply(msg.from, buildFallbackErrorReply(msg.textBody));
-          }
-        })();
+      // On Vercel serverless, finish processing & sending the Meta reply BEFORE returning 200
+      // so the serverless runtime never freezes the outbound request mid-flight.
+      if (shouldAwaitBeforeAck()) {
+        await processAllMetaMessages();
+        console.info(
+          `[WhatsAppWebhook] Meta serverless completed count=${uniqueMessages.length} totalLatencyMs=${Date.now() - receivedAt}`
+        );
+        res.status(200).json({ ok: true, received: uniqueMessages.length });
+        return;
       }
+
+      // On persistent servers (Render / local Node), ack immediately (< 5s) and process async
+      res.status(200).json({ ok: true, received: inboundMessages.length });
+      const ackLatencyMs = Date.now() - receivedAt;
+      console.info(
+        `[WhatsAppWebhook] Meta inbound count=${inboundMessages.length} ackLatencyMs=${ackLatencyMs}`
+      );
+      void processAllMetaMessages();
       return;
     }
 

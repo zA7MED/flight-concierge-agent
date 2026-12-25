@@ -1,5 +1,6 @@
 // src/routes/checkoutRoutes.ts
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { Router, type Request, type Response } from "express";
 import type { CreateOrder, CreateOrderPassenger, CreateOrderService } from "@duffel/api/types";
@@ -27,7 +28,18 @@ import type {
   SupportedLanguage,
 } from "../types.js";
 
-const CHECKOUT_HTML_PATH = path.resolve(__dirname, "../../public/checkout.html");
+function resolveCheckoutHtmlPath(): string {
+  const candidates = [
+    path.resolve(__dirname, "../../public/checkout.html"),
+    path.resolve(process.cwd(), "public/checkout.html"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return candidates[0];
+}
 
 export interface DuffelLiveOfferForOrder {
   id: string;
@@ -297,7 +309,7 @@ export function createCheckoutRouter(
    * Serves the mobile-first 1-page "Confirm & Pay (3DS Sim)" HTML page.
    */
   router.get("/checkout/:token", (_req: Request, res: Response) => {
-    res.sendFile(CHECKOUT_HTML_PATH);
+    res.sendFile(resolveCheckoutHtmlPath());
   });
 
   /**
