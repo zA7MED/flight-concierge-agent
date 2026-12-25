@@ -44,9 +44,9 @@ Using **TypeScript (Node.js)** end-to-end ensures native support from Duffel's o
 | **Agent Framework** | **OpenAI Agents SDK** (`@openai/agents`) | **\$0** | Native TypeScript multi-agent handoffs, structured tool calling, and guardrails. | 
 | **LLM Brain** | **Google Gemini (`gemini-3.8-flash`)** via Google AI Studio | **\$0** *(Free Tier)* | Plugs directly into `@openai/agents` via OpenAI-compatible endpoint; requires no credit card and handles bilingual EN/AR tool calling cleanly. | 
 | **Flight Inventory** | **Duffel Sandbox (`@duffel/api`)** | **\$0** | Official typed SDK returning real flight schedules, baggage rules, and valid Sandbox PNRs across 500+ airlines. | 
-| **WhatsApp Channel** | **Twilio WhatsApp Sandbox (`twilio`)** | **\$0** *(\$15 Free Trial)* | Ready in 10 minutes with no credit card; supports both session replies and proactive outbound disruption alerts. | 
-| **Database & Vault** | **Supabase (PostgreSQL)** | **\$0** *(Free Tier)* | Stores mock traveler profiles, multi-turn agent state, pending checkout tokens, and issued orders. | 
-| **Cloud Hosting** | **Render (Free Web Service)** | **\$0** *(Free Tier)* | Provides a permanent HTTPS URL for Twilio and Duffel webhooks *(Tip: send a warm-up ping 2 minutes before recording/demoing so the free instance is awake)*. | 
+| **WhatsApp Channel** | **Meta WhatsApp Cloud API** (Official Free Test Number, permanent System User token) + **Twilio WhatsApp Sandbox** (`twilio`) | **\$0** | Official Meta Graph API test number works globally (including Egypt) with no credit card or Business Verification for up to 5 test phones; dual-provider webhook also supports Twilio Sandbox automatically. | 
+| **Database & Vault** | **Supabase (PostgreSQL + RLS Hardening)** | **\$0** *(Free Tier)* | Stores mock traveler profiles, multi-turn agent state & `session_messages` history, pending checkout tokens, and issued orders — locked down with default-deny RLS (`service_role` backend only). | 
+| **Cloud Hosting** | **Vercel (Hobby Free)** + **Render (`render.yaml`)** | **\$0** *(Free Tier)* | Live production HTTPS deployment at `https://flight-concierge-agent.vercel.app` (zero credit card, serverless-safe webhook handling, `/privacy` & `/data-deletion` pages); `render.yaml` also included for Render. | 
 | **Phase 2 Prototype** | **Figma** | **\$0** | Clickable SwiftUI iOS prototype showing generative flight cards, interactive seat map, passport OCR, and iOS Live Activities. | 
 
 ## 3. System Architecture & Safety Guardrails
@@ -66,33 +66,48 @@ flight-concierge-agent/
 ├── .env.example                  # Shared environment variables
 ├── package.json                  # Dependencies & scripts
 ├── tsconfig.json                 # TypeScript config
+├── render.yaml                   # [M2] Render Free Web Service deploy blueprint
+├── vercel.json                   # [M2] Vercel serverless routing & static bundle config
+├── api/
+│   └── index.js                  # [M2] Vercel serverless entry point wrapping Express app
 ├── evals/
-│   └── test_cases.json           # 20 EN + Gulf Arabic evaluation scenarios
+│   └── test_cases.json           # [M2] 7 Booking & Safety Gate evaluation scenarios (BK-01..BK-07)
 ├── public/
-│   ├── checkout.html             # [M2] 1-page "Confirm & Pay (3DS Sim)" UI
+│   ├── checkout.html             # [M2] Bilingual EN/AR 1-page "Confirm & Pay (3DS Sim)" UI
 │   └── simulator.html            # [M3] 1-button "Simulate Airline Delay" trigger
+├── supabase/
+│   ├── schema.sql                             # [M1] Core tables (profiles, sessions, checkout_sessions, orders)
+│   ├── agent2_session_history_migration.sql   # [M2] Multi-turn session_messages table (with RLS)
+│   └── rls_hardening_migration.sql            # [M2] Default-deny RLS & least-privilege service_role grants
 └── src/
     ├── types.ts                  # [Shared] Locked TypeScript interfaces (Day 1)
-    ├── server.ts                 # [Shared] Express entry point & route mounting
+    ├── server.ts                 # [Shared/M2] Express entry point, /health, /privacy, /data-deletion & routes
     ├── config/
-    │   ├── llm.ts                # [Shared] @openai/agents wired to Gemini API
+    │   ├── llm.ts                # [Shared] @openai/agents wired to Gemini API (with model fallback)
     │   ├── duffel.ts             # [M1] @duffel/api Sandbox client
     │   ├── supabase.ts           # [M1] Supabase client & state helpers
-    │   └── twilio.ts             # [M2] Twilio WhatsApp client
+    │   ├── twilio.ts             # [M2] Twilio WhatsApp client & TwiML helpers
+    │   ├── metaWhatsapp.ts       # [M2] Meta WhatsApp Cloud API client, verification & HMAC helpers
+    │   └── whatsapp.ts           # [M2] Unified dual-provider outbound WhatsApp router (Meta / Twilio)
     ├── agents/
-    │   ├── searchAgent.ts        # [M1] Agent 1: EN/Gulf AR slot-filling & Top-3 presentation
-    │   ├── bookingAgent.ts       # [M2] Agent 2: Fare rules & checkout link generation
+    │   ├── searchAgent.ts        # [M1] Agent 1: EN/Gulf AR/Egyptian AR slot-filling & Top-2 presentation
+    │   ├── bookingAgent.ts       # [M2] Agent 2: Fare rules, safety wall & checkout link generation
     │   └── disruptionAgent.ts    # [M3] Agent 3: Proactive delay/cancellation recovery
     ├── tools/
     │   ├── searchTools.ts        # [M1] get_saved_profile, search_true_cost_flights
     │   ├── bookingTools.ts       # [M2] get_offer_details, create_checkout_link
     │   └── disruptionTools.ts    # [M3] get_order_details, search_backup_flights, send_whatsapp_alert
     ├── services/
-    │   └── trueCostRanker.ts     # [M1] Deterministic True-Cost calculator
-    └── routes/
-        ├── whatsappWebhook.ts    # [M2] POST /webhook/whatsapp
-        ├── checkoutRoutes.ts     # [M2] GET /checkout/:token & POST /api/confirm-booking
-        └── disruptionRoutes.ts   # [M3] POST /webhook/disruption
+    │   ├── trueCostRanker.ts          # [M1] Deterministic True-Cost calculator
+    │   ├── sessionHistory.ts          # [M2] Supabase session_messages persistence + in-memory fallback
+    │   └── conversationOrchestrator.ts # [M2] Multi-turn Agent 1 <-> Agent 2 handoff router
+    ├── routes/
+    │   ├── whatsappWebhook.ts    # [M2] GET/POST /webhook/whatsapp (Meta Cloud API + Twilio)
+    │   ├── checkoutRoutes.ts     # [M2] GET /checkout/:token, GET /api/checkout/:token & POST /api/confirm-booking
+    │   └── disruptionRoutes.ts   # [M3] POST /webhook/disruption
+    └── scripts/
+        ├── testBookingSuite.ts   # [M2] 6-part Booking, Safety Wall, Meta/Twilio & HTTP integration suite
+        └── runBookingEvals.ts    # [M2] Deterministic + live Gemini evaluation scorecard runner
 
 ```
 
@@ -171,7 +186,7 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 | Member | Agent Owned | Code & Integrations Owned | Evals, Product & Pitch Share | 
 | ----- | ----- | ----- | ----- | 
 | **Ahmed**  *(Search & Data Lead)* | **Agent 1 (`searchAgent.ts`)**  EN & Gulf Arabic slot-filling and scannable Top-3 results | • `config/duffel.ts` & `config/supabase.ts`  • `services/trueCostRanker.ts`  • `tools/searchTools.ts` (`get_saved_profile`, `search_true_cost_flights`) | • 7 eval cases (Gulf Arabic slang & True-Cost math)  • Verifies technical architecture slides | 
-| **Shahd**  *(Booking & Safety Lead)* | **Agent 2 (`bookingAgent.ts`)**  Handoff from Agent 1, fare rule summary & checkout link delivery | • `routes/whatsappWebhook.ts` & `config/twilio.ts`  • `tools/bookingTools.ts` (`get_offer_details`, `create_checkout_link`)  • `public/checkout.html` & `routes/checkoutRoutes.ts` | • 7 eval cases (expired offers, missing info, safety-wall checks)  • Records live WhatsApp booking demo clip | 
+| **Shahd**  *(Booking & Safety Lead)* | **Agent 2 (`bookingAgent.ts`)**  Handoff from Agent 1, fare rule summary & checkout link delivery | • `routes/whatsappWebhook.ts`, `config/metaWhatsapp.ts`, `config/twilio.ts` & `config/whatsapp.ts`  • `tools/bookingTools.ts` (`get_offer_details`, `create_checkout_link`)  • `services/sessionHistory.ts` & `services/conversationOrchestrator.ts`  • `public/checkout.html`, `routes/checkoutRoutes.ts`, `server.ts`, `api/index.js`, `vercel.json`, `render.yaml`  • `supabase/agent2_session_history_migration.sql` & `supabase/rls_hardening_migration.sql` | • 7 eval cases (`BK-01`–`BK-07`: expired offers, missing info, EN/AR safety-wall bypass — **7/7 = 100% live Gemini pass**)  • `6/6` booking & HTTP integration test suites passing  • Records live WhatsApp booking demo clip | 
 | **David**  *(Autonomy & Product Lead)* | **Agent 3 (`disruptionAgent.ts`)**  Event-driven delay evaluation & proactive bilingual alerts | • `public/simulator.html` & `routes/disruptionRoutes.ts`  • `tools/disruptionTools.ts` (`get_order_details`, `search_backup_flights`, `send_whatsapp_alert`)  • Rebook confirmation handler | • 6 eval cases (disruption & recovery flows)  • Fixes BRD unit economics, builds Figma Phase 2 iOS screens & edits 2.5-min demo video | 
 
 ### Day-by-Day Checklist per Member
@@ -194,19 +209,19 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 
 #### Shahd — Booking & Safety Lead
 
-* **Day 1:** Set up Twilio WhatsApp Sandbox, deploy the starter Express app to Render, and confirm incoming WhatsApp messages hit `/webhook/whatsapp`.
+* **Day 1 (Done ✅):** Built Express server (`src/server.ts`), dual-provider WhatsApp webhook (`Meta WhatsApp Cloud API` + `Twilio`), deployed live to Vercel (`https://flight-concierge-agent.vercel.app`) with `/privacy` & `/data-deletion`, published Meta app with permanent never-expiring System User token, and verified live inbound/outbound WhatsApp messages at `/webhook/whatsapp`.
 
-* **Day 2:** Build `public/checkout.html` (showing itinerary, baggage, refund/change rules, all-in price, and "Confirm & Pay" button) and draft `bookingAgent.ts`.
+* **Day 2 (Done ✅):** Built mobile-first bilingual EN/AR RTL `public/checkout.html` (showing itinerary, live countdown, masked vault traveler details, baggage, localized refund/change rules, all-in True-Cost breakdown, and "Confirm & Pay" button) plus `bookingAgent.ts` and `bookingTools.ts` (`get_offer_details`, `create_checkout_link`) enforcing the Hard Safety Wall.
 
-* **Day 3:** Build `POST /api/confirm-booking` to call Duffel `POST /air/orders`, save the real Sandbox PNR to Supabase, and send the WhatsApp confirmation + Phase 2 hotel/eSIM teaser.
+* **Day 3 (Done ✅):** Built `POST /api/confirm-booking` calling Duffel `POST /air/orders` (`type: "instant"`, balance rail, replay/expiry guards), saving confirmed PNRs to Supabase `orders`, and delivering WhatsApp E-Ticket + Phase 2 Hotel/eSIM cross-sell teaser (verified live end-to-end with real Duffel Sandbox PNR `OVCHER` / order `ord_0000BDosnwraw0xO1BVVd1`).
 
-* **Day 4:** Wire multi-turn session persistence in Supabase so Agent 1 $\rightarrow$ Agent 2 handoffs never lose conversation context.
+* **Day 4 (Done ✅):** Wired multi-turn session persistence (`sessionHistory.ts`, `conversationOrchestrator.ts`, `supabase/agent2_session_history_migration.sql`) and hardened all Supabase tables with default-deny RLS (`supabase/rls_hardening_migration.sql`) so Agent 1 $\rightarrow$ Agent 2 handoffs retain full context securely across restarts.
 
-* **Day 5:** Write and run 7 evaluation test cases covering expired offers, incomplete requests, and verifying the AI never books without a checkout click.
+* **Day 5 (Done ✅):** Created and ran 7 evaluation test cases (`evals/test_cases.json` `BK-01`–`BK-07` via `npm run test:evals:booking -- --live`) + 6-suite verification harness (`npm run test:booking`): **7/7 (100%) live Gemini eval pass rate** and **6/6 integration suites passing**, with zero unauthorized bookings.
 
-* **Day 6:** Freeze booking code; record clean screen captures of the live English + Gulf Arabic WhatsApp booking and PNR confirmation.
+* **Day 6 (Next ⏳):** Open PR (`feature/agent2-booking` $\rightarrow$ `main`), freeze booking code, and record clean screen captures of the live English + Gulf Arabic WhatsApp booking and PNR confirmation for David's 2.5–3 min demo video.
 
-* **Day 7:** Monitor Render logs and Twilio webhook stability during final pre-submission check.
+* **Day 7 (Next ⏳):** Monitor Vercel deployment logs, `GET /health`, and Meta webhook stability during the final pre-submission smoke test.
 
 #### David — Autonomy & Product Lead
 
