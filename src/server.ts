@@ -77,6 +77,24 @@ export function createApp(options?: CreateAppOptions): Express {
     });
   });
 
+  app.get("/privacy", (_req: Request, res: Response) => {
+    res
+      .status(200)
+      .type("text/html")
+      .send(
+        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Privacy Policy — Flight Concierge Agent</title></head><body style="font-family:sans-serif;max-width:680px;margin:40px auto;padding:0 16px;line-height:1.6"><h1>Privacy Policy — Flight Concierge Agent</h1><p>Flight Concierge Agent is a Round 1 sandbox prototype operating with Duffel Sandbox test inventory. Traveler data is stored in an access-controlled Supabase database and never shared with third parties outside sandbox flight search and booking APIs. No real credit card numbers are collected or stored.</p></body></html>`
+      );
+  });
+
+  app.get("/data-deletion", (_req: Request, res: Response) => {
+    res
+      .status(200)
+      .type("text/html")
+      .send(
+        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Data Deletion Instructions — Flight Concierge Agent</title></head><body style="font-family:sans-serif;max-width:680px;margin:40px auto;padding:0 16px;line-height:1.6"><h1>User Data Deletion Instructions</h1><p>To delete your chat session history immediately, send the word <strong>reset</strong> to our WhatsApp concierge. To delete your saved traveler profile and order records, contact the project team and your Supabase records will be permanently removed.</p></body></html>`
+      );
+  });
+
   app.get("/health", (_req: Request, res: Response) => {
     res.status(200).json({
       status: "healthy",
