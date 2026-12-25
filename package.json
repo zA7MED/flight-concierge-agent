@@ -12,7 +12,9 @@
     "test:duffel": "tsx src/scripts/testDuffelSearch.ts",
     "test:supabase": "tsx src/scripts/testSupabase.ts",
     "test:ranker": "tsx src/scripts/testTrueCostRanker.ts",
-    "test:search": "tsx src/scripts/testSearchAgent.ts"
+    "test:search": "tsx src/scripts/testSearchAgent.ts",
+    "test:booking": "tsx src/scripts/testBookingSuite.ts",
+    "test:evals:booking": "tsx src/scripts/runBookingEvals.ts"
   },
   "dependencies": {
     "@duffel/api": "^4.32.0",

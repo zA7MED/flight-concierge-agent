@@ -1,0 +1,1014 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Confirm &amp; Pay — Flight Concierge</title>
+  <style>
+    :root {
+      --bg: #f3f6fb;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --navy: #0f172a;
+      --navy-soft: #1e293b;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --border: #e2e8f0;
+      --primary: #0f62fe;
+      --primary-hover: #0353e9;
+      --emerald: #059669;
+      --emerald-bg: #ecfdf5;
+      --amber: #b45309;
+      --amber-bg: #fffbeb;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --radius: 16px;
+      --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: linear-gradient(180deg, #0f172a 0%, #1e293b 175px, var(--bg) 175px, var(--bg) 100%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 16px 14px 40px;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 540px;
+      margin: 0 auto;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #ffffff;
+      margin-bottom: 14px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.14);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+    }
+
+    .lang-toggle {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .lang-toggle:hover {
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    .safety-banner {
+      background: rgba(15, 98, 254, 0.18);
+      border: 1px solid rgba(147, 197, 253, 0.35);
+      color: #e0f2fe;
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      font-size: 12.5px;
+    }
+
+    .timer-pill {
+      background: rgba(15, 23, 42, 0.55);
+      color: #fde68a;
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+
+    .card-title {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 700;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .route-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px dashed var(--border);
+      margin-bottom: 14px;
+    }
+
+    .airport-block {
+      min-width: 82px;
+    }
+
+    .airport-block.end {
+      text-align: end;
+    }
+
+    .iata {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      color: var(--navy);
+    }
+
+    .time-text {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      margin-top: 2px;
+    }
+
+    .date-text {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .flight-line {
+      flex: 1;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .flight-track {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 4px 0;
+    }
+
+    .flight-track::before,
+    .flight-track::after {
+      content: "";
+      flex: 1;
+      height: 1.5px;
+      background: #cbd5e1;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .pill-emerald {
+      background: var(--emerald-bg);
+      color: var(--emerald);
+    }
+
+    .pill-amber {
+      background: var(--amber-bg);
+      color: var(--amber);
+    }
+
+    .pill-slate {
+      background: #f1f5f9;
+      color: #334155;
+    }
+
+    .pill-danger {
+      background: var(--danger-bg);
+      color: var(--danger);
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .meta-box {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+
+    .meta-label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-bottom: 2px;
+    }
+
+    .meta-value {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .rule-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13.5px;
+    }
+
+    .rule-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      color: var(--text);
+    }
+
+    .price-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      font-size: 14px;
+    }
+
+    .price-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: var(--text-muted);
+    }
+
+    .price-row.total {
+      margin-top: 6px;
+      padding-top: 12px;
+      border-top: 1.5px solid var(--border);
+      color: var(--navy);
+      font-weight: 800;
+      font-size: 18px;
+    }
+
+    .payment-box {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .payment-label {
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+
+    .payment-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .consent-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+      cursor: pointer;
+    }
+
+    .consent-row input {
+      margin-top: 3px;
+      width: 17px;
+      height: 17px;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+
+    .btn-primary {
+      width: 100%;
+      border: none;
+      border-radius: 12px;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 16px;
+      font-weight: 700;
+      padding: 15px 18px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.15s ease, transform 0.08s ease;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-primary:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .sandbox-note {
+      text-align: center;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 10px;
+    }
+
+    .status-card {
+      text-align: center;
+      padding: 28px 20px;
+    }
+
+    .status-icon {
+      font-size: 42px;
+      margin-bottom: 10px;
+    }
+
+    .pnr-box {
+      background: linear-gradient(135deg, #0f172a, #1e3a8a);
+      color: #ffffff;
+      border-radius: 14px;
+      padding: 18px;
+      margin: 16px 0;
+      text-align: center;
+    }
+
+    .pnr-label {
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #bfdbfe;
+    }
+
+    .pnr-code {
+      font-size: 34px;
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      margin: 6px 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .pnr-meta {
+      font-size: 12px;
+      color: #dbeafe;
+    }
+
+    .upsell-card {
+      background: linear-gradient(135deg, #ecfdf5, #eff6ff);
+      border: 1px solid #bfdbfe;
+      border-radius: 14px;
+      padding: 14px;
+      text-align: start;
+      margin-top: 14px;
+    }
+
+    .upsell-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #1e3a8a;
+      margin-bottom: 6px;
+    }
+
+    .upsell-text {
+      font-size: 13px;
+      color: #334155;
+      white-space: pre-line;
+    }
+
+    .error-banner {
+      background: var(--danger-bg);
+      border: 1px solid #fecaca;
+      color: var(--danger);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 13px;
+      margin-bottom: 12px;
+      display: none;
+    }
+
+    .spinner {
+      width: 18px;
+      height: 18px;
+      border: 2.5px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #ffffff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: inline-block;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div class="brand">
+        <span class="brand-icon">✈</span>
+        <span data-i18n="brand">Flight Concierge Checkout</span>
+      </div>
+      <button id="langToggle" class="lang-toggle" type="button">عربي</button>
+    </div>
+
+    <div id="safetyBanner" class="safety-banner">
+      <span data-i18n="safetyBanner">🔒 Safety Gate: Ticket is issued only after you click Confirm &amp; Pay.</span>
+      <span id="countdownPill" class="timer-pill">--:--</span>
+    </div>
+
+    <!-- Loading state -->
+    <div id="loadingState" class="card status-card">
+      <div class="status-icon">✈️</div>
+      <h2 data-i18n="loadingTitle">Loading your flight summary...</h2>
+      <p style="color: var(--text-muted); margin-top: 6px; font-size: 13.5px;" data-i18n="loadingSub">
+        Verifying live fare rules and offer validity with Duffel Sandbox.
+      </p>
+    </div>
+
+    <!-- Error / Expired state -->
+    <div id="errorState" class="card status-card hidden">
+      <div id="errorIcon" class="status-icon">⏰</div>
+      <h2 id="errorTitle">Checkout Link Unavailable</h2>
+      <p id="errorMessage" style="color: var(--text-muted); margin-top: 8px; font-size: 14px;"></p>
+      <p style="margin-top: 14px; font-size: 13px; color: var(--primary); font-weight: 600;" data-i18n="returnWhatsapp">
+        Return to WhatsApp to start a fresh search with live prices.
+      </p>
+    </div>
+
+    <!-- Active Pending Checkout -->
+    <div id="checkoutView" class="hidden">
+      <div id="inlineError" class="error-banner"></div>
+
+      <!-- Flight Itinerary Card -->
+      <div class="card">
+        <div class="card-title">
+          <span data-i18n="itineraryTitle">Flight Itinerary</span>
+          <span id="stopsBadge" class="pill pill-emerald">Direct</span>
+        </div>
+
+        <div class="route-header">
+          <div class="airport-block">
+            <div id="originIata" class="iata">---</div>
+            <div id="depTime" class="time-text">--:--</div>
+            <div id="depDate" class="date-text">----</div>
+          </div>
+
+          <div class="flight-line">
+            <div id="airlineLabel" style="font-weight: 700; color: var(--navy);">--</div>
+            <div class="flight-track">✈</div>
+            <div id="durationLabel">--</div>
+          </div>
+
+          <div class="airport-block end">
+            <div id="destIata" class="iata">---</div>
+            <div id="arrTime" class="time-text">--:--</div>
+            <div id="arrDate" class="date-text">----</div>
+          </div>
+        </div>
+
+        <div class="meta-grid">
+          <div class="meta-box">
+            <div class="meta-label" data-i18n="flightNumberLabel">Flight</div>
+            <div id="flightNumber" class="meta-value">--</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label" data-i18n="baggageLabel">Checked Baggage</div>
+            <div id="baggageValue" class="meta-value">--</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Passenger Vault Card -->
+      <div class="card">
+        <div class="card-title">
+          <span data-i18n="passengerTitle">Traveler Details</span>
+          <span class="pill pill-slate" data-i18n="vaultBadge">Encrypted Vault</span>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-box">
+            <div class="meta-label" data-i18n="passengerNameLabel">Passenger</div>
+            <div id="passengerName" class="meta-value">--</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label" data-i18n="passportLabel">Passport / Contact</div>
+            <div id="passengerDoc" class="meta-value">--</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fare Rules Card -->
+      <div class="card">
+        <div class="card-title">
+          <span data-i18n="fareRulesTitle">Airline Fare Rules</span>
+          <span id="refundBadge" class="pill pill-amber">--</span>
+        </div>
+        <ul class="rule-list">
+          <li class="rule-item"><span>•</span><span id="refundRuleText">--</span></li>
+          <li class="rule-item"><span>•</span><span id="changeRuleText">--</span></li>
+        </ul>
+      </div>
+
+      <!-- True-Cost Breakdown & 3DS Confirm Card -->
+      <div class="card">
+        <div class="card-title">
+          <span data-i18n="trueCostTitle">All-In True-Cost Breakdown</span>
+          <span class="pill pill-emerald" data-i18n="noHiddenFees">Zero Hidden Fees</span>
+        </div>
+
+        <div class="price-rows" style="margin-bottom: 16px;">
+          <div class="price-row">
+            <span data-i18n="baseFareLabel">Airline Base Fare &amp; Taxes</span>
+            <strong id="baseFareValue">--</strong>
+          </div>
+          <div class="price-row">
+            <span data-i18n="bagFeeLabel">Mandatory Checked Bag Fee</span>
+            <strong id="bagFeeValue">--</strong>
+          </div>
+          <div class="price-row">
+            <span data-i18n="conciergeFeeLabel">Flat Concierge Fee</span>
+            <strong id="conciergeFeeValue">--</strong>
+          </div>
+          <div class="price-row total">
+            <span data-i18n="totalLabel">Total True Cost</span>
+            <span id="totalCostValue">--</span>
+          </div>
+        </div>
+
+        <div class="payment-box">
+          <div>
+            <div class="payment-label" data-i18n="paymentMethodTitle">3DS Simulated Card Pass-Through</div>
+            <div class="payment-sub" data-i18n="paymentMethodSub">Visa •••• 4242 • Duffel Sandbox Balance Rail</div>
+          </div>
+          <span class="pill pill-slate">3DS Sim</span>
+        </div>
+
+        <label class="consent-row">
+          <input id="rulesCheckbox" type="checkbox" />
+          <span data-i18n="consentText">
+            I confirm the traveler details, all-in True Cost, and airline refund/change rules above, and authorize ticket issuance in Duffel Sandbox.
+          </span>
+        </label>
+
+        <button id="confirmBtn" class="btn-primary" type="button" disabled>
+          <span id="confirmBtnText" data-i18n="confirmBtn">Confirm &amp; Pay</span>
+        </button>
+
+        <p class="sandbox-note" data-i18n="sandboxNote">
+          PCI-DSS Safe: No raw card numbers are collected or sent to AI. Issuing real Duffel Sandbox PNR.
+        </p>
+      </div>
+    </div>
+
+    <!-- Confirmed PNR View -->
+    <div id="confirmedView" class="card status-card hidden">
+      <div class="status-icon">🎉</div>
+      <h2 data-i18n="confirmedTitle">Booking Confirmed!</h2>
+      <p style="color: var(--text-muted); font-size: 14px; margin-top: 4px;" data-i18n="confirmedSub">
+        Your official airline PNR has been issued via Duffel Sandbox.
+      </p>
+
+      <div class="pnr-box">
+        <div class="pnr-label" data-i18n="pnrLabel">Airline Booking Reference (PNR)</div>
+        <div id="pnrCode" class="pnr-code">------</div>
+        <div id="orderMeta" class="pnr-meta">--</div>
+      </div>
+
+      <div id="whatsappStatusPill" class="pill pill-emerald" style="margin-bottom: 10px;">
+        ✅ E-ticket sent to your WhatsApp
+      </div>
+
+      <div id="upsellBox" class="upsell-card hidden">
+        <div class="upsell-title" data-i18n="upsellTitle">✨ Phase 2 Concierge Add-Ons Preview</div>
+        <div id="upsellText" class="upsell-text"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const I18N = {
+      en: {
+        brand: "Flight Concierge Checkout",
+        toggle: "عربي",
+        safetyBanner: "🔒 Safety Gate: Ticket is issued only after you click Confirm & Pay.",
+        loadingTitle: "Loading your flight summary...",
+        loadingSub: "Verifying live fare rules and offer validity with Duffel Sandbox.",
+        returnWhatsapp: "Return to WhatsApp to start a fresh search with live prices.",
+        itineraryTitle: "Flight Itinerary",
+        flightNumberLabel: "Flight",
+        baggageLabel: "Checked Baggage",
+        passengerTitle: "Traveler Details",
+        vaultBadge: "Encrypted Vault",
+        passengerNameLabel: "Passenger",
+        passportLabel: "Passport / Contact",
+        fareRulesTitle: "Airline Fare Rules",
+        trueCostTitle: "All-In True-Cost Breakdown",
+        noHiddenFees: "Zero Hidden Fees",
+        baseFareLabel: "Airline Base Fare & Taxes",
+        bagFeeLabel: "Mandatory Checked Bag Fee",
+        conciergeFeeLabel: "Flat Concierge Fee",
+        totalLabel: "Total True Cost",
+        paymentMethodTitle: "3DS Simulated Card Pass-Through",
+        paymentMethodSub: "Visa •••• 4242 • Duffel Sandbox Balance Rail",
+        consentText: "I confirm the traveler details, all-in True Cost, and airline refund/change rules above, and authorize ticket issuance in Duffel Sandbox.",
+        confirmBtn: "Confirm & Pay",
+        confirmingBtn: "Verifying 3DS & Issuing PNR...",
+        sandboxNote: "PCI-DSS Safe: No raw card numbers are collected or sent to AI. Issuing real Duffel Sandbox PNR.",
+        confirmedTitle: "Booking Confirmed!",
+        confirmedSub: "Your official airline PNR has been issued via Duffel Sandbox.",
+        pnrLabel: "Airline Booking Reference (PNR)",
+        upsellTitle: "✨ Phase 2 Concierge Add-Ons Preview",
+        direct: "Direct",
+        stops: (n) => `${n} stop${n > 1 ? "s" : ""}`,
+        refundable: "Refundable",
+        nonRefundable: "Non-refundable",
+        refundAllowedText: "Refund before departure is permitted by airline policy.",
+        refundDisallowedText: "Non-refundable before departure per airline fare rules.",
+        expiredTitle: "Offer Expired",
+        expiredMsg: "This flight offer has expired before confirmation. Message us on WhatsApp to refresh live fares.",
+        whatsappSent: "✅ E-ticket & PNR sent to your WhatsApp",
+        whatsappNotSent: "ℹ️ PNR issued (WhatsApp delivery skipped in local sandbox mode)",
+        bagsSummary: (inc, fee) =>
+          fee > 0
+            ? `${inc} included + extra bag covered`
+            : `${inc} checked bag${inc === 1 ? "" : "s"} included`,
+      },
+      ar: {
+        brand: "تأكيد الحجز والدفع",
+        toggle: "EN",
+        safetyBanner: "🔒 بوابة الأمان: لا تُصدر التذكرة إلا بعد ضغطك على تأكيد والدفع.",
+        loadingTitle: "جاري تحميل تفاصيل رحلتك...",
+        loadingSub: "نتحقق الآن من صلاحية العرض وشروط التذكرة عبر Duffel Sandbox.",
+        returnWhatsapp: "ارجع إلى واتساب لبدء بحث جديد بالأسعار المحدثة.",
+        itineraryTitle: "تفاصيل الرحلة",
+        flightNumberLabel: "رقم الرحلة",
+        baggageLabel: "الأمتعة المسجلة",
+        passengerTitle: "بيانات المسافر",
+        vaultBadge: "محفوظة بأمان",
+        passengerNameLabel: "المسافر",
+        passportLabel: "جواز السفر / التواصل",
+        fareRulesTitle: "شروط التذكرة والإلغاء",
+        trueCostTitle: "ملخص التكلفة الشاملة (True Cost)",
+        noHiddenFees: "بدون رسوم مخفية",
+        baseFareLabel: "السعر الأساسي والضرائب",
+        bagFeeLabel: "رسوم الحقيبة المسجلة",
+        conciergeFeeLabel: "رسوم الخدمة الثابتة",
+        totalLabel: "الإجمالي النهائي",
+        paymentMethodTitle: "محاكاة الدفع الآمن 3DS",
+        paymentMethodSub: "Visa •••• 4242 • بيئة اختبار Duffel Sandbox",
+        consentText: "أؤكد صحة بيانات المسافر والتكلفة الإجمالية وشروط الإلغاء والتغيير، وأوافق على إصدار التذكرة عبر Duffel Sandbox.",
+        confirmBtn: "تأكيد والدفع",
+        confirmingBtn: "جاري التحقق 3DS وإصدار رقم الحجز...",
+        sandboxNote: "آمن بمعيار PCI-DSS: لا يتم جمع أرقام بطاقات حقيقية أو تمريرها للذكاء الاصطناعي.",
+        confirmedTitle: "تم تأكيد الحجز بنجاح!",
+        confirmedSub: "تم إصدار رقم الحجز الرسمي (PNR) عبر Duffel Sandbox.",
+        pnrLabel: "رقم الحجز الرسمي (PNR)",
+        upsellTitle: "✨ معاينة إضافات المرحلة الثانية (فنادق و eSIM)",
+        direct: "مباشر",
+        stops: (n) => (n === 1 ? "توقف واحد" : `${n} توقفات`),
+        refundable: "قابلة للاسترجاع",
+        nonRefundable: "غير قابلة للاسترجاع",
+        refundAllowedText: "الاسترجاع قبل المغادرة مسموح حسب سياسة شركة الطيران.",
+        refundDisallowedText: "التذكرة غير قابلة للاسترجاع قبل المغادرة حسب شروط الشركة.",
+        expiredTitle: "انتهت صلاحية العرض",
+        expiredMsg: "انتهت صلاحية عرض الطيران قبل التأكيد. أرسل لنا على واتساب لتحديث الأسعار فوراً.",
+        whatsappSent: "✅ تم إرسال التذكرة ورقم الحجز إلى واتساب",
+        whatsappNotSent: "ℹ️ تم إصدار رقم الحجز (لم يُفعّل إرسال واتساب في الوضع المحلي)",
+        bagsSummary: (inc, fee) =>
+          fee > 0
+            ? `${inc} مشمولة + حقيبة إضافية مغطاة`
+            : `${inc} حقيبة مسجلة مشمولة`,
+      },
+    };
+
+    let currentLang = "en";
+    let sessionPayload = null;
+    let countdownInterval = null;
+    let isExpired = false;
+
+    const pathParts = window.location.pathname.split("/").filter(Boolean);
+    const token = pathParts[pathParts.length - 1] || new URLSearchParams(window.location.search).get("token") || "";
+
+    function applyTranslations() {
+      const dict = I18N[currentLang];
+      document.documentElement.lang = currentLang;
+      document.documentElement.dir = currentLang === "ar" ? "rtl" : "ltr";
+      document.getElementById("langToggle").textContent = dict.toggle;
+
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (dict[key] && typeof dict[key] === "string") {
+          el.textContent = dict[key];
+        }
+      });
+
+      if (sessionPayload) {
+        renderSessionData(sessionPayload);
+      }
+    }
+
+    function formatMoney(amount, currency) {
+      return `${Number(amount).toFixed(2)} ${currency}`;
+    }
+
+    function formatTime(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return d.toLocaleTimeString(currentLang === "ar" ? "ar-AE" : "en-US", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    }
+
+    function formatDate(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "";
+      return d.toLocaleDateString(currentLang === "ar" ? "ar-AE" : "en-US", {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      });
+    }
+
+    function formatDuration(mins) {
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return currentLang === "ar" ? `${h}س ${m}د` : `${h}h ${m}m`;
+    }
+
+    function showError(title, message, icon = "⏰") {
+      document.getElementById("loadingState").classList.add("hidden");
+      document.getElementById("checkoutView").classList.add("hidden");
+      document.getElementById("confirmedView").classList.add("hidden");
+      document.getElementById("errorIcon").textContent = icon;
+      document.getElementById("errorTitle").textContent = title;
+      document.getElementById("errorMessage").textContent = message;
+      document.getElementById("errorState").classList.remove("hidden");
+    }
+
+    function showConfirmed(orderData) {
+      const dict = I18N[currentLang];
+      if (countdownInterval) clearInterval(countdownInterval);
+      document.getElementById("safetyBanner").classList.add("hidden");
+      document.getElementById("loadingState").classList.add("hidden");
+      document.getElementById("checkoutView").classList.add("hidden");
+      document.getElementById("errorState").classList.add("hidden");
+
+      document.getElementById("pnrCode").textContent = orderData.bookingReferencePNR || "CONFIRMED";
+      document.getElementById("orderMeta").textContent =
+        `${orderData.airlineName || ""} ${orderData.flightNumber || ""} • ${orderData.originIata || ""} → ${orderData.destinationIata || ""} • Order ${orderData.duffelOrderId || ""}`.trim();
+
+      const waPill = document.getElementById("whatsappStatusPill");
+      waPill.textContent = orderData.whatsappDelivered ? dict.whatsappSent : dict.whatsappNotSent;
+      waPill.className = orderData.whatsappDelivered ? "pill pill-emerald" : "pill pill-slate";
+
+      if (orderData.upsellMessage) {
+        document.getElementById("upsellText").textContent = orderData.upsellMessage;
+        document.getElementById("upsellBox").classList.remove("hidden");
+      }
+
+      document.getElementById("confirmedView").classList.remove("hidden");
+    }
+
+    function startCountdown(expiresAtIso) {
+      if (countdownInterval) clearInterval(countdownInterval);
+      const expiresMs = Date.parse(expiresAtIso);
+      const pill = document.getElementById("countdownPill");
+
+      function tick() {
+        const remainingSec = Math.floor((expiresMs - Date.now()) / 1000);
+        if (remainingSec <= 0) {
+          isExpired = true;
+          pill.textContent = "00:00";
+          clearInterval(countdownInterval);
+          const dict = I18N[currentLang];
+          showError(dict.expiredTitle, dict.expiredMsg, "⏰");
+          return;
+        }
+        const m = String(Math.floor(remainingSec / 60)).padStart(2, "0");
+        const s = String(remainingSec % 60).padStart(2, "0");
+        pill.textContent = `${m}:${s}`;
+      }
+
+      tick();
+      countdownInterval = setInterval(tick, 1000);
+    }
+
+    function renderSessionData(data) {
+      const dict = I18N[currentLang];
+      const flight = data.flightSummary;
+      const tc = flight.trueCost;
+
+      document.getElementById("originIata").textContent = flight.originIata;
+      document.getElementById("destIata").textContent = flight.destinationIata;
+      document.getElementById("depTime").textContent = formatTime(flight.departureTime);
+      document.getElementById("depDate").textContent = formatDate(flight.departureTime);
+      document.getElementById("arrTime").textContent = formatTime(flight.arrivalTime);
+      document.getElementById("arrDate").textContent = formatDate(flight.arrivalTime);
+      document.getElementById("airlineLabel").textContent = flight.airlineName;
+      document.getElementById("durationLabel").textContent = formatDuration(flight.durationMinutes);
+      document.getElementById("flightNumber").textContent = flight.flightNumber;
+
+      const stopsBadge = document.getElementById("stopsBadge");
+      stopsBadge.textContent = flight.stops === 0 ? dict.direct : dict.stops(flight.stops);
+      stopsBadge.className = flight.stops === 0 ? "pill pill-emerald" : "pill pill-amber";
+
+      document.getElementById("baggageValue").textContent = dict.bagsSummary(
+        flight.checkedBagsIncluded,
+        tc.mandatoryBagFee
+      );
+
+      document.getElementById("passengerName").textContent = data.passenger?.fullName || "Saved Traveler";
+      document.getElementById("passengerDoc").textContent =
+        data.passenger?.maskedPassport || data.passenger?.email || "Verified Profile";
+
+      const refundBadge = document.getElementById("refundBadge");
+      refundBadge.textContent = flight.fareRules.refundable ? dict.refundable : dict.nonRefundable;
+      refundBadge.className = flight.fareRules.refundable ? "pill pill-emerald" : "pill pill-amber";
+
+      document.getElementById("refundRuleText").textContent = flight.fareRules.refundable
+        ? dict.refundAllowedText
+        : dict.refundDisallowedText;
+      document.getElementById("changeRuleText").textContent = flight.fareRules.changePenaltySummary;
+
+      document.getElementById("baseFareValue").textContent = formatMoney(tc.baseFare, tc.currency);
+      document.getElementById("bagFeeValue").textContent = formatMoney(tc.mandatoryBagFee, tc.currency);
+      document.getElementById("conciergeFeeValue").textContent = formatMoney(tc.conciergeFee, tc.currency);
+      document.getElementById("totalCostValue").textContent = formatMoney(tc.totalTrueCost, tc.currency);
+
+      updateConfirmButtonState();
+    }
+
+    function updateConfirmButtonState() {
+      const checked = document.getElementById("rulesCheckbox").checked;
+      document.getElementById("confirmBtn").disabled = !checked || isExpired;
+    }
+
+    async function loadCheckout() {
+      if (!token) {
+        showError("Invalid Checkout Link", "Missing checkout token in URL.", "⚠️");
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/checkout/${encodeURIComponent(token)}`);
+        const data = await res.json();
+
+        if (!res.ok) {
+          if (data.language === "ar") {
+            currentLang = "ar";
+            applyTranslations();
+          }
+          showError(
+            data.expired ? I18N[currentLang].expiredTitle : "Checkout Unavailable",
+            data.error || "Unable to load checkout session.",
+            data.expired ? "⏰" : "⚠️"
+          );
+          return;
+        }
+
+        if (data.language === "ar") {
+          currentLang = "ar";
+        }
+        sessionPayload = data;
+        applyTranslations();
+
+        if (data.status === "confirmed") {
+          showConfirmed({
+            bookingReferencePNR: data.existingOrder?.bookingReferencePNR || "CONFIRMED",
+            duffelOrderId: data.existingOrder?.duffelOrderId || "",
+            airlineName: data.flightSummary?.airlineName,
+            flightNumber: data.flightSummary?.flightNumber,
+            originIata: data.flightSummary?.originIata,
+            destinationIata: data.flightSummary?.destinationIata,
+            whatsappDelivered: true,
+          });
+          return;
+        }
+
+        document.getElementById("loadingState").classList.add("hidden");
+        document.getElementById("checkoutView").classList.remove("hidden");
+        startCountdown(data.expiresAt);
+      } catch (err) {
+        showError("Connection Error", "Could not reach the booking server. Please try again.", "⚠️");
+      }
+    }
+
+    document.getElementById("langToggle").addEventListener("click", () => {
+      currentLang = currentLang === "en" ? "ar" : "en";
+      applyTranslations();
+    });
+
+    document.getElementById("rulesCheckbox").addEventListener("change", updateConfirmButtonState);
+
+    document.getElementById("confirmBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("confirmBtn");
+      const btnText = document.getElementById("confirmBtnText");
+      const inlineError = document.getElementById("inlineError");
+      const dict = I18N[currentLang];
+
+      inlineError.style.display = "none";
+      btn.disabled = true;
+      btnText.innerHTML = `<span class="spinner"></span> ${dict.confirmingBtn}`;
+
+      try {
+        const res = await fetch("/api/confirm-booking", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            token,
+            acceptFareRules: true,
+            simulated3dsApproved: true,
+          }),
+        });
+        const result = await res.json();
+
+        if (!res.ok) {
+          if (res.status === 410) {
+            showError(dict.expiredTitle, result.error || dict.expiredMsg, "⏰");
+            return;
+          }
+          inlineError.textContent = result.error || "Booking failed. Please try again.";
+          inlineError.style.display = "block";
+          btnText.textContent = dict.confirmBtn;
+          updateConfirmButtonState();
+          return;
+        }
+
+        showConfirmed({
+          bookingReferencePNR: result.order.bookingReferencePNR,
+          duffelOrderId: result.order.duffelOrderId,
+          airlineName: result.order.flight.airlineName,
+          flightNumber: result.order.flight.flightNumber,
+          originIata: result.order.flight.originIata,
+          destinationIata: result.order.flight.destinationIata,
+          whatsappDelivered: result.whatsappDelivered,
+          upsellMessage: result.upsellMessage,
+        });
+      } catch (err) {
+        inlineError.textContent = "Network error while issuing booking. Please retry.";
+        inlineError.style.display = "block";
+        btnText.textContent = dict.confirmBtn;
+        updateConfirmButtonState();
+      }
+    });
+
+    loadCheckout();
+  </script>
+</body>
+</html>
