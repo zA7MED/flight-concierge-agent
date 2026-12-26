@@ -1862,11 +1862,36 @@ function repriceOption(option: RecoveryOption, offer: RankableOffer): RecoveryOp
   };
 }
 
+function isDeepEqualCanonical(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, idx) => isDeepEqualCanonical(item, b[idx]));
+  }
+  if (typeof a === "object" && typeof b === "object") {
+    const recA = a as Record<string, unknown>;
+    const recB = b as Record<string, unknown>;
+    const keysA = Object.keys(recA).filter((k) => recA[k] !== undefined);
+    const keysB = Object.keys(recB).filter((k) => recB[k] !== undefined);
+    if (keysA.length !== keysB.length) return false;
+    return keysA.every(
+      (k) =>
+        Object.prototype.hasOwnProperty.call(recB, k) &&
+        recB[k] !== undefined &&
+        isDeepEqualCanonical(recA[k], recB[k])
+    );
+  }
+  return false;
+}
+
 function isSameDeal(a: RecoveryOption, b: RecoveryOption): boolean {
   return (
     a.fareTotal === b.fareTotal &&
     a.currency === b.currency &&
-    JSON.stringify(a.fareRules) === JSON.stringify(b.fareRules)
+    isDeepEqualCanonical(a.fareRules, b.fareRules)
   );
 }
 
