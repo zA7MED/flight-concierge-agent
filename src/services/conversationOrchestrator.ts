@@ -151,19 +151,31 @@ export async function handleIncomingUserMessage(
 
   if (targetAgent === "booking_agent") {
     const result = await deps.runBookingAgent(session, trimmed, history);
-    await deps.appendTurn(phoneNumber, "user", "booking_agent", trimmed);
-    await deps.appendTurn(phoneNumber, "assistant", "booking_agent", result.reply);
+    if (!result.returnToSearch) {
+      await deps.appendTurn(phoneNumber, "user", "booking_agent", trimmed);
+      await deps.appendTurn(phoneNumber, "assistant", "booking_agent", result.reply);
 
-    return {
-      reply: result.reply,
-      routedAgent: "booking_agent",
-      session: result.session,
-      latencyMs: Date.now() - startedAt,
-      modelUsed: result.modelUsed,
-    };
+      return {
+        reply: result.reply,
+        routedAgent: "booking_agent",
+        session: result.session,
+        latencyMs: Date.now() - startedAt,
+        modelUsed: result.modelUsed,
+      };
+    }
+
+    // The traveler wants other flights, so Agent 1 answers this same message
+    session.activeAgent = "search_agent";
+    session.activeCheckoutSessionId = null;
+    await deps.upsertSession(session);
   }
 
   const result = await deps.runSearchAgent(phoneNumber, trimmed, history);
+  if (result.selectedFlight) {
+    // The traveler picked a flight with Agent 1, so their next message goes to Agent 2
+    result.session.activeAgent = "booking_agent";
+    await deps.upsertSession(result.session);
+  }
   await deps.appendTurn(phoneNumber, "user", "search_agent", trimmed);
   await deps.appendTurn(phoneNumber, "assistant", "search_agent", result.reply);
 

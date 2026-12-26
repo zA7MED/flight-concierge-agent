@@ -18,6 +18,7 @@
     "test:reply": "tsx src/scripts/testReplyCheck.ts",
     "test:language": "tsx src/scripts/testLanguageAndDates.ts",
     "test:search": "tsx src/scripts/testSearchAgent.ts",
+    "test:safety": "tsx src/scripts/testBookingSafety.ts",
     "test:disruption": "tsx testAgent3.mts",
     "test:booking": "tsx src/scripts/testBookingSuite.ts",
     "test:evals:booking": "tsx src/scripts/runBookingEvals.ts"

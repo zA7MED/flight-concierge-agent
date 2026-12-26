@@ -680,6 +680,7 @@
         refundAllowedText: "Refund before departure is permitted by airline policy.",
         refundDisallowedText: "Non-refundable before departure per airline fare rules.",
         expiredTitle: "Offer Expired",
+        notBookedTitle: "Nothing Was Booked",
         expiredMsg: "This flight offer has expired before confirmation. Message us on WhatsApp to refresh live fares.",
         whatsappSent: "✅ E-ticket & PNR sent to your WhatsApp",
         whatsappNotSent: "ℹ️ PNR issued (WhatsApp delivery skipped in local sandbox mode)",
@@ -726,6 +727,7 @@
         refundAllowedText: "الاسترجاع قبل المغادرة مسموح حسب سياسة شركة الطيران.",
         refundDisallowedText: "التذكرة غير قابلة للاسترجاع قبل المغادرة حسب شروط الشركة.",
         expiredTitle: "انتهت صلاحية العرض",
+        notBookedTitle: "لم يتم حجز أي شيء",
         expiredMsg: "انتهت صلاحية عرض الطيران قبل التأكيد. أرسل لنا على واتساب لتحديث الأسعار فوراً.",
         whatsappSent: "✅ تم إرسال التذكرة ورقم الحجز إلى واتساب",
         whatsappNotSent: "ℹ️ تم إصدار رقم الحجز (لم يُفعّل إرسال واتساب في الوضع المحلي)",
@@ -1012,7 +1014,15 @@
 
         if (!res.ok) {
           if (res.status === 410) {
-            showError(dict.expiredTitle, result.error || dict.expiredMsg, "⏰");
+            showError(
+              result.reason ? dict.notBookedTitle : dict.expiredTitle,
+              result.error || dict.expiredMsg,
+              "⏰"
+            );
+            return;
+          }
+          if (result.alreadyConfirmed) {
+            loadCheckout();
             return;
           }
           inlineError.textContent = result.error || "Booking failed. Please try again.";

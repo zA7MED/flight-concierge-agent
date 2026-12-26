@@ -181,6 +181,37 @@ export async function getSavedProfileByPhone(
 }
 
 /**
+ * Creates or updates the traveler profile for a WhatsApp phone number.
+ */
+export async function saveProfile(profile: SavedProfile): Promise<SavedProfile> {
+  const row: ProfileRow = {
+    id: profile.id,
+    phone_number: profile.phoneNumber,
+    title: profile.title,
+    given_name: profile.givenName,
+    family_name: profile.familyName,
+    date_of_birth: profile.dateOfBirth,
+    gender: profile.gender ?? null,
+    email: profile.email,
+    passport_number: profile.passportNumber ?? null,
+    passport_expiry: profile.passportExpiry ?? null,
+    nationality: profile.nationality ?? null,
+    default_checked_bags: profile.defaultCheckedBags,
+    preferred_language: profile.preferredLanguage,
+  };
+  const { data, error } = await getSupabaseClient()
+    .from("profiles")
+    .upsert(row, { onConflict: "phone_number" })
+    .select("*")
+    .single<ProfileRow>();
+
+  if (error) {
+    throw new Error(`Supabase profile save failed: ${error.message}`);
+  }
+  return mapProfileRow(data);
+}
+
+/**
  * Fetches or initializes the persistent conversation session for a WhatsApp user.
  */
 export async function getOrCreateSession(
@@ -314,6 +345,43 @@ export async function updateCheckoutSessionStatus(
 
   if (error) {
     throw new Error(`Supabase checkout status update failed: ${error.message}`);
+  }
+}
+
+/**
+ * Changes a checkout session's status only if nobody changed it first, so two clicks on
+ * "Confirm & Pay" cannot both continue.
+ */
+export async function switchCheckoutSessionStatus(
+  sessionId: string,
+  from: CheckoutSession["status"],
+  to: CheckoutSession["status"]
+): Promise<boolean> {
+  const { data, error } = await getSupabaseClient()
+    .from("checkout_sessions")
+    .update({ status: to })
+    .eq("session_id", sessionId)
+    .eq("status", from)
+    .select("session_id");
+
+  if (error) {
+    throw new Error(`Supabase checkout status update failed: ${error.message}`);
+  }
+  return data.length === 1;
+}
+
+/**
+ * Turns off a traveler's unpaid checkout links, so only their newest link can be paid.
+ */
+export async function expirePendingCheckoutSessions(phoneNumber: string): Promise<void> {
+  const { error } = await getSupabaseClient()
+    .from("checkout_sessions")
+    .update({ status: "expired" })
+    .eq("phone_number", phoneNumber)
+    .eq("status", "pending");
+
+  if (error) {
+    throw new Error(`Supabase checkout expiry failed: ${error.message}`);
   }
 }
 

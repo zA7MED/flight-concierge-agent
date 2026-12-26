@@ -25,6 +25,7 @@ const BAG_PRICING_MAX_ROUNDS = 2;
 const BAG_PRICING_TIMEOUT_MS = 3_000;
 
 type OfferSlice = RankableOffer["slices"][number];
+export type BaggageOffer = Pick<RankableOffer, "slices" | "available_services">;
 type ScoredFlight = Omit<RankedFlight, "rank">;
 
 function round2(value: number): number {
@@ -73,18 +74,20 @@ function getIncludedCheckedBags(slices: OfferSlice[]): number {
 }
 
 interface CheckedBagService {
+  id: string;
   price: number;
   maxQuantity: number;
   segmentIds: string[];
 }
 
-function getCheckedBagServices(offer: RankableOffer): CheckedBagService[] {
+function getCheckedBagServices(offer: BaggageOffer): CheckedBagService[] {
   const services: CheckedBagService[] = [];
   for (const svc of offer.available_services ?? []) {
     if (svc.type !== "baggage" || svc.metadata?.type !== "checked") continue;
     const price = Number(svc.total_amount);
     if (!Number.isFinite(price) || price < 0) continue;
     services.push({
+      id: svc.id,
       price,
       maxQuantity: svc.maximum_quantity,
       segmentIds: svc.segment_ids,
@@ -99,27 +102,34 @@ function getCheckedBagServices(offer: RankableOffer): CheckedBagService[] {
 function quoteBags(
   services: CheckedBagService[],
   bagsNeeded: number
-): { cost: number; unpriced: number } {
+): BagSelection {
+  const picked: BagSelection["services"] = [];
   let cost = 0;
   let unpriced = bagsNeeded;
   for (const svc of services) {
     const quantity = Math.min(unpriced, svc.maxQuantity);
+    if (quantity <= 0) continue;
+    picked.push({ id: svc.id, quantity });
     cost += quantity * svc.price;
     unpriced -= quantity;
   }
-  return { cost, unpriced };
+  return { services: picked, cost: round2(cost), unpriced };
+}
+
+export interface BagSelection {
+  services: Array<{ id: string; quantity: number }>; // Duffel services to add to the order
+  cost: number;
+  unpriced: number; // Bags the airline does not sell online, counted per direction
 }
 
 /**
- * Prices the missing checked bags for every direction of the trip. Airlines sell bags
- * per direction or for the whole trip; bags Duffel cannot price use the fallback fee
- * (in the offer's currency) and mark the result as estimated.
+ * Chooses the services that cover the missing checked bags for every direction of the trip.
+ * Airlines sell bags per direction or for the whole trip, whichever is cheaper is used.
  */
-function computeBagFee(
-  offer: RankableOffer,
-  requestedBags: number,
-  fallbackBagFee: number
-): { fee: number; estimated: boolean } {
+export function selectCheckedBags(
+  offer: BaggageOffer,
+  requestedBags: number
+): BagSelection {
   const shortSlices = offer.slices
     .map((slice) => ({
       segmentIds: slice.segments.map((seg) => seg.id),
@@ -127,14 +137,10 @@ function computeBagFee(
     }))
     .filter((slice) => slice.missing > 0);
 
-  if (shortSlices.length === 0) {
-    return { fee: 0, estimated: false };
-  }
+  const perDirection: BagSelection = { services: [], cost: 0, unpriced: 0 };
+  if (shortSlices.length === 0) return perDirection;
 
   const services = getCheckedBagServices(offer);
-
-  let perDirectionCost = 0;
-  let unpriced = 0;
   for (const { segmentIds, missing } of shortSlices) {
     const quote = quoteBags(
       services.filter(
@@ -144,8 +150,9 @@ function computeBagFee(
       ),
       missing
     );
-    perDirectionCost += quote.cost;
-    unpriced += quote.unpriced;
+    perDirection.services.push(...quote.services);
+    perDirection.cost = round2(perDirection.cost + quote.cost);
+    perDirection.unpriced += quote.unpriced;
   }
 
   const allSegmentIds = shortSlices.flatMap((slice) => slice.segmentIds);
@@ -156,17 +163,23 @@ function computeBagFee(
     Math.max(...shortSlices.map((slice) => slice.missing))
   );
 
-  if (
-    wholeTrip.unpriced === 0 &&
-    (unpriced > 0 || wholeTrip.cost < perDirectionCost)
-  ) {
-    return { fee: round2(wholeTrip.cost), estimated: false };
-  }
+  return wholeTrip.unpriced === 0 &&
+    (perDirection.unpriced > 0 || wholeTrip.cost < perDirection.cost)
+    ? wholeTrip
+    : perDirection;
+}
 
-  return {
-    fee: round2(perDirectionCost + unpriced * fallbackBagFee),
-    estimated: unpriced > 0,
-  };
+/**
+ * Prices the missing checked bags. Bags Duffel cannot price use the fallback fee (in the
+ * offer's currency) and mark the result as estimated.
+ */
+function computeBagFee(
+  offer: RankableOffer,
+  requestedBags: number,
+  fallbackBagFee: number
+): { fee: number; estimated: boolean } {
+  const { cost, unpriced } = selectCheckedBags(offer, requestedBags);
+  return { fee: round2(cost + unpriced * fallbackBagFee), estimated: unpriced > 0 };
 }
 
 /**

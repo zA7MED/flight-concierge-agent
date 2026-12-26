@@ -3,8 +3,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Router, type Request, type Response } from "express";
-import type { CreateOrder, CreateOrderPassenger, CreateOrderService } from "@duffel/api/types";
-import { getDuffelClient, getDuffelOfferById } from "../config/duffel.js";
+import type { CreateOrder, CreateOrderPassenger } from "@duffel/api/types";
+import {
+  getDuffelClient,
+  getDuffelErrorInfo,
+  getDuffelOfferById,
+} from "../config/duffel.js";
 import {
   getBookedOrderById,
   getCheckoutSessionByToken,
@@ -12,6 +16,7 @@ import {
   getSavedProfileByPhone,
   inferGenderFromTitle,
   saveBookedOrder,
+  switchCheckoutSessionStatus,
   updateCheckoutSessionStatus,
   upsertSession,
 } from "../config/supabase.js";
@@ -20,6 +25,7 @@ import {
   type SendWhatsAppResult,
 } from "../config/twilio.js";
 import { sendWhatsAppNotification } from "../config/whatsapp.js";
+import { selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
   BookedOrder,
@@ -41,21 +47,15 @@ function resolveCheckoutHtmlPath(): string {
   return candidates[0];
 }
 
-export interface DuffelLiveOfferForOrder {
+const ORDER_TIMEOUT_MS = 30_000;
+
+export interface DuffelLiveOfferForOrder extends BaggageOffer {
   id: string;
   expires_at: string;
   total_amount: string;
   total_currency: string;
   passenger_identity_documents_required?: boolean;
   passengers: Array<{ id: string }>;
-  available_services?: Array<{
-    id: string;
-    type: string;
-    maximum_quantity?: number;
-    total_amount: string;
-    total_currency: string;
-    metadata?: { type?: string };
-  }>;
 }
 
 export interface DuffelCreatedOrderLike {
@@ -71,6 +71,11 @@ export interface CheckoutRouteDeps {
     sessionId: string,
     status: CheckoutSession["status"]
   ) => Promise<void>;
+  switchCheckoutSessionStatus: (
+    sessionId: string,
+    from: CheckoutSession["status"],
+    to: CheckoutSession["status"]
+  ) => Promise<boolean>;
   getSavedProfileByPhone: (phoneNumber: string) => Promise<SavedProfile | null>;
   getOrCreateSession: (phoneNumber: string) => Promise<AgentSessionState>;
   upsertSession: (session: AgentSessionState) => Promise<AgentSessionState>;
@@ -78,6 +83,7 @@ export interface CheckoutRouteDeps {
   getBookedOrderById: (orderId: string) => Promise<BookedOrder | null>;
   getDuffelOfferById: (offerId: string) => Promise<DuffelLiveOfferForOrder>;
   createDuffelOrder: (payload: CreateOrder) => Promise<DuffelCreatedOrderLike>;
+  findDuffelOrder: (checkoutSessionId: string) => Promise<DuffelCreatedOrderLike | null>;
   sendWhatsApp: (to: string, body: string) => Promise<SendWhatsAppResult>;
   nowMs: () => number;
 }
@@ -85,22 +91,34 @@ export interface CheckoutRouteDeps {
 const defaultDeps: CheckoutRouteDeps = {
   getCheckoutSessionByToken,
   updateCheckoutSessionStatus,
+  switchCheckoutSessionStatus,
   getSavedProfileByPhone,
   getOrCreateSession,
   upsertSession,
   saveBookedOrder,
   getBookedOrderById,
   getDuffelOfferById: async (offerId: string) =>
-    (await getDuffelOfferById(offerId)) as unknown as DuffelLiveOfferForOrder,
+    await getDuffelOfferById(offerId),
   createDuffelOrder: async (payload: CreateOrder) => {
-    const duffel = getDuffelClient();
-    const res = await duffel.orders.create(payload);
-    return {
-      id: res.data.id,
-      booking_reference: res.data.booking_reference,
-      total_amount: res.data.total_amount,
-      total_currency: res.data.total_currency,
-    };
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("Duffel did not answer in time")),
+        ORDER_TIMEOUT_MS
+      );
+    });
+    try {
+      const res = await Promise.race([getDuffelClient().orders.create(payload), timeout]);
+      return res.data;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  findDuffelOrder: async (checkoutSessionId: string) => {
+    const { data } = await getDuffelClient().orders.list({ limit: 50 });
+    return (
+      data.find((order) => order.metadata?.checkout_session_id === checkoutSessionId) ?? null
+    );
   },
   sendWhatsApp: sendWhatsAppNotification,
   nowMs: () => Date.now(),
@@ -142,6 +160,28 @@ function isDuffelExpiredError(err: unknown): boolean {
     message
   );
 }
+
+/**
+ * Explains in the traveler's language why nothing was booked.
+ */
+const CHECKOUT_ERRORS = {
+  price_changed: {
+    en: "The airline changed this price, so nothing was booked. Please reply to us on WhatsApp for the updated price.",
+    ar: "غيّرت شركة الطيران السعر، ولم يتم حجز أي شيء. راسلنا على واتساب للحصول على السعر الجديد.",
+  },
+  bags_unavailable: {
+    en: "The airline no longer sells the extra bag for this flight, so nothing was booked. Please reply to us on WhatsApp for other options.",
+    ar: "لم تعد شركة الطيران توفر الشنطة الإضافية لهذه الرحلة، ولم يتم حجز أي شيء. راسلنا على واتساب لخيارات أخرى.",
+  },
+  in_progress: {
+    en: "This booking is already being processed. Please don't pay again; check WhatsApp for your confirmation or message us there.",
+    ar: "هذا الحجز قيد المعالجة. لا تكرر الدفع، وتابع واتساب لوصول التأكيد أو راسلنا هناك.",
+  },
+  unknown: {
+    en: "The airline did not confirm whether your ticket was issued. Please don't book again; message us on WhatsApp so we can check it.",
+    ar: "لم تؤكد شركة الطيران إصدار التذكرة. لا تحجز مرة أخرى، وراسلنا على واتساب لنتحقق.",
+  },
+} as const;
 
 /**
  * Formats the post-PNR WhatsApp E-ticket confirmation message (bilingual EN/AR).
@@ -215,7 +255,8 @@ function buildDuffelOrderPayload(
   liveOffer: DuffelLiveOfferForOrder,
   checkout: CheckoutSession,
   profile: SavedProfile,
-  requestedBags: number
+  services: Array<{ id: string; quantity: number }>,
+  paymentAmount: number
 ): CreateOrder {
   const primaryOfferPax = liveOffer.passengers[0];
   if (!primaryOfferPax?.id) {
@@ -249,38 +290,6 @@ function buildDuffelOrderPayload(
     ];
   }
 
-  const services: CreateOrderService[] = [];
-  let extraServicesAmount = 0;
-
-  const extraBagsNeeded = Math.max(
-    0,
-    requestedBags - checkout.flightSummary.checkedBagsIncluded
-  );
-  if (extraBagsNeeded > 0) {
-    const bagService = liveOffer.available_services?.find(
-      (svc) =>
-        svc.type === "baggage" &&
-        svc.metadata?.type === "checked" &&
-        svc.total_currency === liveOffer.total_currency
-    );
-
-    if (bagService) {
-      const qty = Math.min(extraBagsNeeded, bagService.maximum_quantity ?? 1);
-      if (qty > 0) {
-        services.push({ id: bagService.id, quantity: qty });
-        const unit = Number(bagService.total_amount);
-        if (Number.isFinite(unit) && unit >= 0) {
-          extraServicesAmount += unit * qty;
-        }
-      }
-    }
-  }
-
-  const baseAmount = Number(liveOffer.total_amount);
-  const paymentAmount = (
-    (Number.isFinite(baseAmount) ? baseAmount : 0) + extraServicesAmount
-  ).toFixed(2);
-
   return {
     type: "instant",
     selected_offers: [liveOffer.id],
@@ -289,7 +298,7 @@ function buildDuffelOrderPayload(
     payments: [
       {
         type: "balance",
-        amount: paymentAmount,
+        amount: paymentAmount.toFixed(2),
         currency: liveOffer.total_currency,
       },
     ],
@@ -365,6 +374,11 @@ export function createCheckoutRouter(
               }
             : null,
         });
+        return;
+      }
+
+      if (checkout.status === "failed") {
+        res.status(409).json({ language, error: CHECKOUT_ERRORS.in_progress[language] });
         return;
       }
 
@@ -475,6 +489,13 @@ export function createCheckoutRouter(
         deps.getSavedProfileByPhone(checkout.phoneNumber),
         deps.getOrCreateSession(checkout.phoneNumber),
       ]);
+      const language: SupportedLanguage =
+        session.language ?? profile?.preferredLanguage ?? "en";
+
+      if (checkout.status === "failed") {
+        res.status(409).json({ error: CHECKOUT_ERRORS.in_progress[language] });
+        return;
+      }
 
       if (!profile) {
         res.status(422).json({
@@ -510,31 +531,70 @@ export function createCheckoutRouter(
         return;
       }
 
-      const requestedBags =
-        session.lastSearchCriteria?.checkedBags ??
-        profile.defaultCheckedBags ??
-        checkout.flightSummary.checkedBagsIncluded;
+      // Book only what the traveler agreed to on this page: same price, same bags
+      const agreed = checkout.flightSummary;
+      const bags = selectCheckedBags(
+        liveOffer,
+        agreed.requestedCheckedBags ?? agreed.checkedBagsIncluded
+      );
+      const agreedAmount = agreed.trueCost.baseFare + agreed.trueCost.mandatoryBagFee;
+      const liveAmount = Number(liveOffer.total_amount) + bags.cost;
+      const priceChanged =
+        liveOffer.total_currency !== agreed.trueCost.currency ||
+        Math.abs(liveAmount - agreedAmount) >= 0.01;
+
+      if (bags.unpriced > 0 || priceChanged) {
+        await deps.updateCheckoutSessionStatus(checkout.sessionId, "expired");
+        const reason = bags.unpriced > 0 ? "bags_unavailable" : "price_changed";
+        res.status(410).json({ expired: true, reason, error: CHECKOUT_ERRORS[reason][language] });
+        return;
+      }
 
       const orderPayload = buildDuffelOrderPayload(
         liveOffer,
         checkout,
         profile,
-        requestedBags
+        bags.services,
+        liveAmount
       );
+
+      // "failed" blocks every other click until this order is known to have succeeded
+      if (
+        !(await deps.switchCheckoutSessionStatus(checkout.sessionId, checkout.status, "failed"))
+      ) {
+        res.status(409).json({ error: CHECKOUT_ERRORS.in_progress[language] });
+        return;
+      }
 
       let duffelOrder: DuffelCreatedOrderLike;
       try {
         duffelOrder = await deps.createDuffelOrder(orderPayload);
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        await deps.updateCheckoutSessionStatus(checkout.sessionId, "failed");
+        const { status, message: errMsg } = getDuffelErrorInfo(err);
         console.error(
           `[CheckoutRoutes] Duffel POST /air/orders failed for session=${checkout.sessionId}: ${errMsg}`
         );
-        res.status(502).json({
-          error: `Airline booking failed in Duffel Sandbox: ${errMsg}`,
-        });
-        return;
+
+        if (status !== null && status < 500) {
+          // Duffel refused the order, so trying again is safe
+          const expired = isDuffelExpiredError(err) || /expired|no longer available/i.test(errMsg);
+          await deps.updateCheckoutSessionStatus(
+            checkout.sessionId,
+            expired ? "expired" : "pending"
+          );
+          res.status(expired ? 410 : 502).json({
+            ...(expired ? { expired } : {}),
+            error: `Airline booking failed in Duffel Sandbox: ${errMsg}`,
+          });
+          return;
+        }
+
+        const existing = await deps.findDuffelOrder(checkout.sessionId).catch(() => null);
+        if (!existing) {
+          res.status(502).json({ error: CHECKOUT_ERRORS.unknown[language] });
+          return;
+        }
+        duffelOrder = existing;
       }
 
       const bookedOrder: BookedOrder = {
@@ -551,16 +611,21 @@ export function createCheckoutRouter(
         createdAt: new Date(deps.nowMs()).toISOString(),
       };
 
-      const savedOrder = await deps.saveBookedOrder(bookedOrder);
-      await deps.updateCheckoutSessionStatus(checkout.sessionId, "confirmed");
+      // The ticket exists now, so a database problem must not look like a failed booking
+      let savedOrder = bookedOrder;
+      try {
+        savedOrder = await deps.saveBookedOrder(bookedOrder);
+        await deps.updateCheckoutSessionStatus(checkout.sessionId, "confirmed");
+        session.latestOrderId = savedOrder.id;
+        session.activeCheckoutSessionId = null;
+        session.activeAgent = "search_agent";
+        await deps.upsertSession(session);
+      } catch (err) {
+        console.error(
+          `[CheckoutRoutes] Ticket issued but not fully saved: PNR=${duffelOrder.booking_reference} duffelOrderId=${duffelOrder.id} session=${checkout.sessionId}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
 
-      session.latestOrderId = savedOrder.id;
-      session.activeCheckoutSessionId = null;
-      session.activeAgent = "search_agent";
-      await deps.upsertSession(session);
-
-      const language: SupportedLanguage =
-        session.language ?? profile.preferredLanguage ?? "en";
       const confirmationMsg = buildConfirmationWhatsAppMessage(
         savedOrder,
         language
@@ -585,7 +650,15 @@ export function createCheckoutRouter(
 
       res.status(200).json({
         ok: true,
-        order: savedOrder,
+        // Never send the passenger's passport or birth date to the browser
+        order: {
+          id: savedOrder.id,
+          duffelOrderId: savedOrder.duffelOrderId,
+          bookingReferencePNR: savedOrder.bookingReferencePNR,
+          totalPaid: savedOrder.totalPaid,
+          currency: savedOrder.currency,
+          flight: savedOrder.flight,
+        },
         whatsappDelivered: waTicketResult.sent,
         upsellDelivered: waUpsellResult.sent,
         upsellMessage: upsellMsg,

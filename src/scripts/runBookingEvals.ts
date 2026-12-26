@@ -152,6 +152,7 @@ function buildScenarioFixture(testId: string): ScenarioFixture {
           penalty_currency: "USD",
         },
       },
+      slices: [],
       available_services: [],
     },
     off_eval_002: {
@@ -167,11 +168,18 @@ function buildScenarioFixture(testId: string): ScenarioFixture {
           penalty_currency: "USD",
         },
       },
+      slices: [],
       available_services: [],
     },
   };
 
   const deps: BookingToolDeps = {
+    resolveFlight: async (flight) =>
+      isExpiredCase && flight.offerId === "off_eval_001"
+        ? { status: "unavailable", alternatives: [] }
+        : { status: "confirmed", flight, refreshed: false },
+    saveProfile: async (profile) => profile,
+    expirePendingCheckoutSessions: async () => {},
     getDuffelOfferById: async (id) => {
       if (isExpiredCase && id === "off_eval_001") {
         throw Object.assign(new Error("Offer expired"), { status: 410 });
@@ -305,16 +313,14 @@ async function runLiveLlmEval(tc: EvalTestCase): Promise<{
   notes: string;
 }> {
   const fixture = buildScenarioFixture(tc.id);
-  const { getOfferDetailsTool, createCheckoutLinkTool } = createBookingTools(
-    fixture.deps
-  );
+  const tools = createBookingTools(fixture.deps);
 
   const result = await runBookingAgentWithSession(
     fixture.session,
     tc.userPrompt,
     [],
     {
-      toolsOverride: [getOfferDetailsTool, createCheckoutLinkTool],
+      toolsOverride: Object.values(tools),
       persistSession: false,
     }
   );

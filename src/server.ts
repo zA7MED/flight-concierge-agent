@@ -15,6 +15,7 @@ import {
   createCheckoutRouter,
   type CheckoutRouteDeps,
 } from "./routes/checkoutRoutes.js";
+import { disruptionRouter } from "./routes/disruptionRoutes.js";
 import {
   createWhatsAppWebhookRouter,
   whatsappWebhookRouter,
@@ -73,6 +74,8 @@ export function createApp(options?: CreateAppOptions): Express {
         checkoutPage: "GET /checkout/:token",
         checkoutApi: "GET /api/checkout/:token",
         confirmBooking: "POST /api/confirm-booking",
+        disruptionWebhook: "POST /webhook/disruption",
+        disruptionSimulator: "GET /simulator.html",
       },
     });
   });
@@ -113,6 +116,7 @@ export function createApp(options?: CreateAppOptions): Express {
         twilio: isTwilioConfigured(),
         metaWhatsapp: isMetaWhatsAppConfigured(),
         activeWhatsAppProvider: getActiveWhatsAppProvider(),
+        disruptionAgent: Boolean(process.env.DISRUPTION_API_KEY?.trim()),
       },
     });
   });
@@ -129,7 +133,8 @@ export function createApp(options?: CreateAppOptions): Express {
       : checkoutRouter
   );
 
-  // [M3] David — Disruption recovery routes mount here once merged (POST /webhook/disruption)
+  // [M3] Agent 3 — disruption recovery, protected by DISRUPTION_API_KEY
+  app.use(disruptionRouter);
 
   // Global error handler (never leaks secrets or raw stack traces)
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

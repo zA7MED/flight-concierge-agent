@@ -35,6 +35,7 @@ import {
   type BookingToolDeps,
   type DuffelOfferLike,
 } from "../tools/bookingTools.js";
+import type { BaggageOffer } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
   BookedOrder,
@@ -97,6 +98,25 @@ const MOCK_FLIGHT_EXPIRED: RankedFlight = {
   offerId: "off_expired_002",
   offerExpiresAt: "2026-12-25T11:45:00Z",
 };
+
+const BAG_SLICES = [
+  { segments: [{ id: "seg_1", passengers: [{ baggages: [] }] }] },
+] as unknown as BaggageOffer["slices"];
+
+function makeBagService(
+  id: string,
+  segmentIds: string[]
+): NonNullable<BaggageOffer["available_services"]>[number] {
+  return {
+    id,
+    type: "baggage",
+    maximum_quantity: 2,
+    segment_ids: segmentIds,
+    total_amount: "35.00",
+    total_currency: "USD",
+    metadata: { type: "checked" },
+  } as NonNullable<BaggageOffer["available_services"]>[number];
+}
 
 function makeSession(overrides: Partial<AgentSessionState> = {}): AgentSessionState {
   return {
@@ -223,18 +243,17 @@ async function testBookingTools() {
         penalty_currency: "USD",
       },
     },
-    available_services: [
-      {
-        id: "ase_bag_001",
-        type: "baggage",
-        total_amount: "35.00",
-        total_currency: "USD",
-        metadata: { type: "checked" },
-      },
-    ],
+    slices: BAG_SLICES,
+    available_services: [makeBagService("ase_bag_001", ["seg_1"])],
   };
 
   const deps: BookingToolDeps = {
+    resolveFlight: async (flight) =>
+      flight.offerId === "off_live_001"
+        ? { status: "confirmed", flight, refreshed: false }
+        : { status: "unavailable", alternatives: [] },
+    saveProfile: async (p) => p,
+    expirePendingCheckoutSessions: async () => {},
     getDuffelOfferById: async (id) => {
       if (id === "off_live_001") return liveOffer;
       throw Object.assign(new Error("Offer expired"), { status: 410 });
@@ -289,7 +308,7 @@ async function testBookingTools() {
 
   const expiredLink = await executeCreateCheckoutLink(
     { offerId: "off_expired_002" },
-    session,
+    makeSession(),
     deps
   );
   assert.equal(expiredLink.created, false);
@@ -297,6 +316,7 @@ async function testBookingTools() {
   assert.equal(savedCheckouts.length, 1, "Expired offer must NOT create checkout session");
 
   // 3. Missing traveler profile / missing passport blocked cleanly
+  assert.equal(savedCheckouts[0].flightSummary.requestedCheckedBags, 1);
   const noProfileSession = makeSession({ savedProfile: null });
   const noProfileDeps: BookingToolDeps = {
     ...deps,
@@ -387,6 +407,7 @@ async function testMultiTurnSessionOrchestrator() {
         history,
         modelUsed: "mock-gemini",
         latencyMs: 140,
+        returnToSearch: false,
         toolCalls: ["get_offer_details", "create_checkout_link"],
       };
     },
@@ -443,7 +464,7 @@ async function testExpressHttpEndToEnd() {
     phoneNumber: MOCK_PROFILE_AHMED.phoneNumber,
     passengerId: MOCK_PROFILE_AHMED.id,
     offerId: "off_live_001",
-    flightSummary: structuredClone(MOCK_FLIGHT_1),
+    flightSummary: { ...structuredClone(MOCK_FLIGHT_1), requestedCheckedBags: 1 },
     status: "pending",
     checkoutUrl: `http://localhost/checkout/${activeToken}`,
     createdAt: "2026-12-25T11:55:00Z",
@@ -470,16 +491,8 @@ async function testExpressHttpEndToEnd() {
     total_currency: "USD",
     passenger_identity_documents_required: true,
     passengers: [{ id: "pas_duffel_001" }],
-    available_services: [
-      {
-        id: "ase_checked_bag_01",
-        type: "baggage",
-        maximum_quantity: 2,
-        total_amount: "35.00",
-        total_currency: "USD",
-        metadata: { type: "checked" },
-      },
-    ],
+    slices: BAG_SLICES,
+    available_services: [makeBagService("ase_checked_bag_01", ["seg_1"])],
   };
 
   let rejectSignature = false;
@@ -514,6 +527,13 @@ async function testExpressHttpEndToEnd() {
         if (item.sessionId === sessionId) item.status = status;
       }
     },
+    switchCheckoutSessionStatus: async (sessionId, from, to) => {
+      const item = [...checkoutStore.values()].find((c) => c.sessionId === sessionId);
+      if (item?.status !== from) return false;
+      item.status = to;
+      return true;
+    },
+    findDuffelOrder: async () => null,
     getSavedProfileByPhone: async () => MOCK_PROFILE_AHMED,
     getOrCreateSession: async () => sessionState,
     upsertSession: async (s) => {
@@ -844,7 +864,9 @@ async function testExpressHttpEndToEnd() {
     assert.equal(createdDuffelPayloads.length, 1, "Replay must NEVER trigger a second Duffel order");
 
     // 13. English confirmation & upsell message formatters
-    const enTicket = buildConfirmationWhatsAppMessage(confirmJson.order, "en");
+    assert.ok(!JSON.stringify(confirmJson).includes("A12345678"), "Passport must stay private");
+    const [savedOrder] = [...orderStore.values()];
+    const enTicket = buildConfirmationWhatsAppMessage(savedOrder, "en");
     const enUpsell = buildPhase2UpsellMessage("LHR", "en");
     assert.ok(enTicket.includes("ABC123") && enTicket.includes("Emirates"));
     assert.ok(enUpsell.includes("London") && enUpsell.includes("Airalo"));

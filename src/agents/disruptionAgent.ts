@@ -1,30 +1,27 @@
-import "dotenv/config";
 import crypto from "node:crypto";
-import path from "node:path";
-import express, { type NextFunction, type Request, type Response } from "express";
 import OpenAI from "openai";
-import { getDuffelClient, getDuffelErrorInfo } from "./src/config/duffel.js";
+import { getDuffelClient, getDuffelErrorInfo } from "../config/duffel.js";
 import {
   GEMINI_OPENAI_BASE_URL,
   getGeminiModelCandidates,
-} from "./src/config/llm.js";
+} from "../config/llm.js";
 import {
   getBookedOrderById,
   getSavedProfileByPhone,
   getSupabaseClient,
   saveBookedOrder,
-} from "./src/config/supabase.js";
+} from "../config/supabase.js";
 import {
   parseIsoDurationToMinutes,
   type RankableOffer,
-} from "./src/services/trueCostRanker.js";
+} from "../services/trueCostRanker.js";
 import type {
   BookedOrder,
   CabinClass,
   RankedFlight,
   SavedProfile,
   SupportedLanguage,
-} from "./src/types.js";
+} from "../types.js";
 
 // ---------------------------------------------------------------------------
 // Constants & SLA Budgets (NFR-2.4: < 10s P95 End-to-End)
@@ -2419,245 +2416,4 @@ function toRankedFlight(option: RecoveryOption, totalPaid: number): RankedFlight
     },
     rankScore: totalPaid,
   };
-}
-
-// ---------------------------------------------------------------------------
-// Express App & Endpoints
-// ---------------------------------------------------------------------------
-export const app = express();
-app.use(express.json({ limit: "1mb" }));
-
-// CORS middleware so http://127.0.0.1:3000, http://localhost:3000, and local file:// test pages work cleanly
-app.use((req: Request, res: Response, next: NextFunction) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  if (req.method === "OPTIONS") {
-    res.sendStatus(204);
-    return;
-  }
-  next();
-});
-
-const SIMULATOR_HTML_PATH = path.resolve(process.cwd(), "simulator.html");
-
-app.get("/", (_req: Request, res: Response) => {
-  res.sendFile(SIMULATOR_HTML_PATH);
-});
-
-app.get("/api/health", async (_req: Request, res: Response) => {
-  let supabaseOk = false;
-  let agent3TablesReady = false;
-  let supabaseError: string | null = null;
-
-  try {
-    const supabase = getSupabaseClient();
-    const { error: baseErr } = await withTimeout(
-      Promise.resolve(supabase.from("profiles").select("id").limit(1)),
-      1500,
-      "Supabase health"
-    );
-    supabaseOk = !baseErr;
-
-    const { error: agent3Err } = await withTimeout(
-      Promise.resolve(
-        supabase.from("disruption_events").select("id").limit(1)
-      ),
-      1500,
-      "Supabase Agent 3 health"
-    );
-    agent3TablesReady = !agent3Err;
-    if (agent3Err) {
-      supabaseError = agent3Err.message;
-    }
-  } catch (err) {
-    supabaseError = err instanceof Error ? err.message : String(err);
-  }
-
-  res.json({
-    ok: true,
-    service: "agent3-disruption-recovery",
-    duffelConfigured: Boolean(
-      process.env.DUFFEL_ACCESS_TOKEN?.startsWith("duffel_test_")
-    ),
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
-    supabaseOk,
-    agent3TablesReady,
-    supabaseError,
-    slaTargetMs: SLA_TARGET_MS,
-  });
-});
-
-async function handleTriggerDisruption(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const body = (req.body ?? {}) as TriggerDisruptionInput;
-    const result = await runDisruptionAgent(body);
-    res.json(result);
-  } catch (err) {
-    next(err);
-  }
-}
-
-app.post("/api/trigger-disruption", handleTriggerDisruption);
-app.post("/webhook/disruption", handleTriggerDisruption);
-
-const CONFIRM_HTTP_STATUS: Partial<Record<ConfirmRebookingResult["code"], number>> = {
-  DISRUPTION_NOT_FOUND: 404,
-  OFFER_NOT_PRESENTED: 400,
-  PASSENGER_DETAILS_REQUIRED: 422,
-  OFFER_EXPIRED_NO_REPLACEMENT: 409,
-  CONFIRMATION_REQUIRED: 409,
-  ALREADY_REBOOKED: 409,
-  BOOKING_CHECK_FAILED: 503,
-  ORDER_STATUS_UNKNOWN: 502,
-};
-
-app.post(
-  "/api/confirm-rebooking",
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const body = (req.body ?? {}) as Partial<ConfirmRebookingInput>;
-      if (!body.disruptionEventId || !body.offerId) {
-        res.status(400).json({
-          success: false,
-          code: "INVALID_REQUEST",
-          message: "Both disruptionEventId and offerId are required.",
-        });
-        return;
-      }
-
-      const result = await confirmDisruptionRebooking({
-        disruptionEventId: body.disruptionEventId,
-        offerId: body.offerId,
-        simulateExpiredOffer: Boolean(body.simulateExpiredOffer),
-        passengers: body.passengers,
-      });
-
-      res.status(CONFIRM_HTTP_STATUS[result.code] ?? 200).json(result);
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-app.get(
-  "/api/disruptions",
-  async (_req: Request, res: Response, next: NextFunction) => {
-    try {
-      const supabase = getSupabaseClient();
-      const [eventsRes, rebookingsRes] = await withTimeout(
-        Promise.all([
-          supabase
-            .from("disruption_events")
-            .select(
-              "id, flight_number, origin_iata, destination_iata, departure_date, status, delay_minutes, severity, recovery_status, passenger_count, latency_ms, created_at"
-            )
-            .order("created_at", { ascending: false })
-            .limit(10),
-          supabase
-            .from("disruption_rebookings")
-            .select(
-              "id, disruption_event_id, new_pnr, duffel_order_id, airline_name, flight_number, passenger_count, total_paid, currency, status, latency_ms, created_at"
-            )
-            .order("created_at", { ascending: false })
-            .limit(10),
-        ]),
-        2000,
-        "Supabase audit fetch"
-      );
-
-      if (eventsRes.error || rebookingsRes.error) {
-        res.json({
-          source: "memory",
-          warning:
-            eventsRes.error?.message ??
-            rebookingsRes.error?.message ??
-            "Agent 3 Supabase tables not initialized yet.",
-          events: [...memoryDisruptionStore.values()]
-            .slice(-10)
-            .reverse()
-            .map((r) => ({
-              id: r.context.disruptionEventId,
-              flight_number: r.context.flightNumber,
-              origin_iata: r.context.originIata,
-              destination_iata: r.context.destinationIata,
-              departure_date: r.context.departureDate,
-              status: r.context.status,
-              delay_minutes: r.context.delayMinutes,
-              severity: r.recoveryStatus === "monitoring" ? "minor" : "major",
-              recovery_status: r.recoveryStatus,
-              passenger_count: r.context.passengerCount,
-              latency_ms: r.latencyMs,
-              created_at: r.createdAt,
-            })),
-          rebookings: [],
-        });
-        return;
-      }
-
-      res.json({
-        source: "supabase",
-        warning: null,
-        events: eventsRes.data ?? [],
-        rebookings: rebookingsRes.data ?? [],
-      });
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-// Global error guard so Express never crashes on unexpected runtime errors (NFR-2.4)
-app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  const message = err instanceof Error ? err.message : String(err);
-  console.error("[Agent 3 Server Error]", message);
-  res.status(500).json({
-    success: false,
-    error: "AGENT3_INTERNAL_ERROR",
-    message,
-  });
-});
-
-const PORT = Number(process.env.PORT) || 3000;
-const isDirectRun =
-  typeof process !== "undefined" &&
-  process.argv[1] &&
-  path.basename(process.argv[1]).toLowerCase().includes("disruptionagent");
-
-if (isDirectRun) {
-  const HOST = "0.0.0.0";
-  const server = app.listen(PORT, HOST, () => {
-    console.log(
-      `🚀 Agent 3 Disruption Recovery Server running at http://127.0.0.1:${PORT} (also http://localhost:${PORT})`
-    );
-  });
-
-  // Keep the Windows Node.js event loop alive cleanly while Express listens
-  const keepAliveTimer = setInterval(() => { }, 60_000);
-
-  server.on("error", (err: NodeJS.ErrnoException) => {
-    clearInterval(keepAliveTimer);
-    if (err.code === "EADDRINUSE") {
-      console.error(
-        `❌ Port ${PORT} is already in use. Stop the existing process or set PORT in .env.`
-      );
-    } else {
-      console.error("❌ Agent 3 HTTP server error:", err.message);
-    }
-    process.exit(1);
-  });
-
-  const shutdown = () => {
-    clearInterval(keepAliveTimer);
-    server.close(() => {
-      process.exit(0);
-    });
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
 }

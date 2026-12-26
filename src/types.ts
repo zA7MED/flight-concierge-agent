@@ -84,6 +84,7 @@ export interface RankedFlight {
   returnFlight?: ReturnFlight; // Present only for round trips
   outsidePreferredTime?: boolean; // Set only when the traveler asked for a time of day
   checkedBagsIncluded: number;
+  requestedCheckedBags?: number; // Bags the traveler agreed to; set on checkout links
   fareRules: {
     refundable: boolean;
     changeable: boolean;

@@ -56,7 +56,7 @@ function formatUpcomingDates(todayIsoDate: string): string {
   }).join(", ");
 }
 
-function getUserMessagesNewestFirst(
+export function getUserMessagesNewestFirst(
   history: AgentInputItem[],
   currentMessage: string
 ): string[] {
@@ -75,7 +75,7 @@ const DIALECT_INSTRUCTIONS: Record<ArabicDialect, string> = {
   egyptian: `Write the whole reply in Egyptian Arabic (مصري), e.g. "لقيتلك"، "امتى"، "كام"، "منين"، "دلوقتي"، "عايز"، "عشان". Never use Gulf words such as "أبي"، "تبي"، "أبغى"، "وش"، "وين"، "الحين"، "باكر".`,
 };
 
-function formatReplyLanguage(
+export function formatReplyLanguage(
   language: SupportedLanguage | undefined,
   dialect: ArabicDialect | null
 ): string {
@@ -201,6 +201,7 @@ CORE RESPONSIBILITIES:
    - confirmed: repeat the flight and its total, and say the next step is reviewing and confirming the booking.
    - price_changed: say the price changed from previousTotal to the new total and ask whether they accept it. Only if they accept, call select_flight_option again with the same number.
    - unavailable: say that flight is no longer on sale and present the alternatives as the new options.
+   - not_shown_yet: present the new options and ask the traveler to choose.
    - no_such_option: ask them to choose one of the options shown, or offer a new search.
    - error: say there was a temporary problem and offer to try again.
 6. Hard Safety Wall:

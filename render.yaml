@@ -32,6 +32,8 @@ services:
         sync: false
       - key: META_GRAPH_API_VERSION
         value: v22.0
+      - key: DISRUPTION_API_KEY
+        sync: false
       - key: TWILIO_ACCOUNT_SID
         sync: false
       - key: TWILIO_AUTH_TOKEN
@@ -39,6 +41,6 @@ services:
       - key: TWILIO_WHATSAPP_NUMBER
         value: whatsapp:+14155238886
       - key: TWILIO_VALIDATE_SIGNATURE
-        value: "false"
+        value: "true"
       - key: WHATSAPP_REPLY_MODE
         value: async

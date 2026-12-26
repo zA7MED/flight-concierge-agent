@@ -1,6 +1,7 @@
 // src/config/twilio.ts
 import type { Request } from "express";
 import twilio from "twilio";
+import { isPublicDeployment } from "./environment.js";
 
 const DEFAULT_SANDBOX_FROM = "whatsapp:+14155238886";
 
@@ -149,18 +150,20 @@ export function buildTwimlReply(message?: string): string {
 }
 
 /**
- * Validates Twilio's X-Twilio-Signature header when TWILIO_VALIDATE_SIGNATURE=true.
+ * Validates Twilio's X-Twilio-Signature header, so nobody can send messages as someone
+ * else's phone number. Only local development may skip this check.
  * Respects reverse-proxy headers (X-Forwarded-Proto / Host) used by Render.
  */
 export function validateTwilioWebhookRequest(req: Request): boolean {
-  if (process.env.TWILIO_VALIDATE_SIGNATURE?.trim().toLowerCase() !== "true") {
+  const enabled = process.env.TWILIO_VALIDATE_SIGNATURE?.trim().toLowerCase() === "true";
+  if (!enabled && !isPublicDeployment()) {
     return true;
   }
 
   const authToken = process.env.TWILIO_AUTH_TOKEN?.trim();
   if (!authToken) {
     console.warn(
-      "[Twilio] TWILIO_VALIDATE_SIGNATURE=true but TWILIO_AUTH_TOKEN is missing."
+      "[Twilio] Rejected a message: TWILIO_AUTH_TOKEN is needed to check its signature."
     );
     return false;
   }

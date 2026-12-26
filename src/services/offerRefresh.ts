@@ -1,5 +1,9 @@
 // src/services/offerRefresh.ts
-import { getDuffelErrorInfo } from "../config/duffel.js";
+import {
+  getDuffelErrorInfo,
+  getDuffelOfferById,
+  searchRawDuffelOffers,
+} from "../config/duffel.js";
 import {
   findSameFlightOffers,
   rankOffersByTrueCost,
@@ -26,6 +30,11 @@ export interface OfferSource {
   fetchOffer: (offerId: string) => Promise<RankableOffer>;
   searchOffers: (criteria: SearchCriteria) => Promise<RankableOffer[]>;
 }
+
+export const duffelOfferSource: OfferSource = {
+  fetchOffer: getDuffelOfferById,
+  searchOffers: async (criteria) => (await searchRawDuffelOffers(criteria)).offers ?? [],
+};
 
 function hasTimeLeft(offerExpiresAt: string, nowMs: number): boolean {
   return Date.parse(offerExpiresAt) - nowMs > MIN_REMAINING_MS;

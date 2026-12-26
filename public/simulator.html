@@ -178,6 +178,10 @@
           <input id="passengerName" value="Ahmed Al Mansoori" />
         </div>
         <div class="field">
+          <label for="agentKey">Agent 3 Key (live site)</label>
+          <input id="agentKey" type="password" autocomplete="off" />
+        </div>
+        <div class="field">
           <label for="language">Alert Language</label>
           <select id="language">
             <option value="en" selected>English</option>
@@ -229,7 +233,6 @@
   </div>
 
   <script>
-    const API_BASE = window.location.protocol === 'file:' ? 'http://127.0.0.1:3000' : '';
     let currentDisruptionEventId = null;
 
     function escapeHtml(value) {
@@ -244,23 +247,36 @@
     function initDefaults() {
       const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
       document.getElementById('departureDate').value = tomorrow;
-      loadHealth();
+      const keyInput = document.getElementById('agentKey');
+      keyInput.value = sessionStorage.getItem('agent3Key') || '';
+      keyInput.addEventListener('change', () => {
+        sessionStorage.setItem('agent3Key', keyInput.value.trim());
+        loadAudit();
+      });
       loadAudit();
     }
 
-    async function loadHealth() {
-      const bar = document.getElementById('health-bar');
-      try {
-        const res = await fetch(`${API_BASE}/api/health`);
-        const h = await res.json();
-        bar.innerHTML = `
-          <span class="pill ${h.duffelConfigured ? 'ok' : 'err'}">Duffel: ${h.duffelConfigured ? 'Sandbox Ready' : 'Missing Token'}</span>
-          <span class="pill ${h.geminiConfigured ? 'ok' : 'warn'}">Gemini: ${h.geminiConfigured ? escapeHtml(h.geminiModel) : 'Fallback Only'}</span>
-          <span class="pill ${h.agent3TablesReady ? 'ok' : 'warn'}">Supabase Agent 3: ${h.agent3TablesReady ? 'Tables Ready' : 'Run SQL Migration'}</span>
-        `;
-      } catch (err) {
-        bar.innerHTML = `<span class="pill err">Server unreachable: ${escapeHtml(err.message)}</span>`;
+    function setStatus(text, kind) {
+      document.getElementById('health-bar').innerHTML = `<span class="pill ${kind}">${escapeHtml(text)}</span>`;
+    }
+
+    // Calls Agent 3 with the team's key. Expected refusals (4xx with a code) are returned.
+    async function callAgent3(path, body) {
+      const res = await fetch(path, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-disruption-key': document.getElementById('agentKey').value.trim()
+        },
+        body: body && JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok && !data.code) {
+        if (res.status === 401 || res.status === 503) setStatus(data.error, 'err');
+        throw new Error(data.error || `Request failed (${res.status})`);
       }
+      setStatus('Agent 3 connected', 'ok');
+      return data;
     }
 
     async function trigger(status, delayMinutes, simulateZeroAlternatives = false) {
@@ -294,12 +310,7 @@
       };
 
       try {
-        const res = await fetch(`${API_BASE}/api/trigger-disruption`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const data = await res.json();
+        const data = await callAgent3('/api/trigger-disruption', payload);
         currentDisruptionEventId = data.disruptionEventId;
 
         latencyBadge.textContent = `Latency: ${data.latencyMs}ms (${data.slaPassed ? 'SLA <10s PASSED' : 'SLA EXCEEDED'})`;
@@ -423,17 +434,12 @@
       if (btnEl) btnEl.textContent = simulateExpiredOffer ? 'Refreshing & Booking...' : 'Issuing Duffel PNR...';
 
       try {
-        const res = await fetch(`${API_BASE}/api/confirm-rebooking`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            disruptionEventId: currentDisruptionEventId,
-            offerId,
-            simulateExpiredOffer,
-            passengers: sandboxPassengers()
-          })
+        const data = await callAgent3('/api/confirm-rebooking', {
+          disruptionEventId: currentDisruptionEventId,
+          offerId,
+          simulateExpiredOffer,
+          passengers: sandboxPassengers()
         });
-        const data = await res.json();
 
         if (Array.isArray(data.logs)) {
           terminal.innerHTML += '<div class="log-line" style="color:#9CA3AF;">--- Rebooking Execution ---</div>' +
@@ -470,18 +476,17 @@
     async function loadAudit() {
       const container = document.getElementById('audit-container');
       try {
-        const res = await fetch(`${API_BASE}/api/disruptions`);
-        const data = await res.json();
+        const data = await callAgent3('/api/disruptions');
         const events = data.events || [];
         const rebookings = data.rebookings || [];
 
         if (events.length === 0 && rebookings.length === 0) {
-          container.innerHTML = `<div>Source: <strong>${escapeHtml(data.source)}</strong>. No disruption events logged yet. ${data.warning ? '(' + escapeHtml(data.warning) + ')' : ''}</div>`;
+          container.innerHTML = `<div>Source: <strong>${escapeHtml(data.source)}</strong>. No disruption events logged yet.</div>`;
           return;
         }
 
         container.innerHTML = `
-          <div style="margin-bottom:8px;">Source: <strong>${escapeHtml(data.source)}</strong> ${data.warning ? '• <span style="color:#92400E;">' + escapeHtml(data.warning) + '</span>' : ''}</div>
+          <div style="margin-bottom:8px;">Source: <strong>${escapeHtml(data.source)}</strong></div>
           <table>
             <thead>
               <tr>

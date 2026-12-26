@@ -7,7 +7,7 @@ import {
   searchRawDuffelOffers,
 } from "../config/duffel.js";
 import { getSavedProfileByPhone, upsertSession } from "../config/supabase.js";
-import { resolveSelectedFlight } from "../services/offerRefresh.js";
+import { duffelOfferSource, resolveSelectedFlight } from "../services/offerRefresh.js";
 import { findUnsupportedDetails } from "../services/travelerEvidence.js";
 import { rankOffersWithLiveBagFees } from "../services/trueCostRanker.js";
 import type {
@@ -239,14 +239,21 @@ export const selectFlightOptionTool = tool({
     if (!context?.lastSearchCriteria || !selected) {
       return { status: "no_such_option" as const };
     }
+    // Options found in this same turn have not been shown to the traveler yet
+    if (context.searchLatenciesMs?.length) {
+      return {
+        status: "not_shown_yet" as const,
+        message: "Present the options you just found and let the traveler choose one.",
+      };
+    }
 
     let result;
     try {
-      result = await resolveSelectedFlight(selected, context.lastSearchCriteria, {
-        fetchOffer: getDuffelOfferById,
-        searchOffers: async (criteria) =>
-          (await searchRawDuffelOffers(criteria)).offers ?? [],
-      });
+      result = await resolveSelectedFlight(
+        selected,
+        context.lastSearchCriteria,
+        duffelOfferSource
+      );
     } catch (err) {
       return {
         status: "error" as const,

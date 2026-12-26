@@ -2,32 +2,61 @@
 import crypto from "node:crypto";
 import { tool, type RunContext } from "@openai/agents";
 import { z } from "zod";
-import { getDuffelOfferById } from "../config/duffel.js";
+import { getDuffelErrorInfo, getDuffelOfferById } from "../config/duffel.js";
 import {
   createCheckoutSession,
+  expirePendingCheckoutSessions,
   getSavedProfileByPhone,
+  inferGenderFromTitle,
+  saveProfile,
   upsertSession,
 } from "../config/supabase.js";
+import {
+  duffelOfferSource,
+  resolveSelectedFlight,
+  type SelectionResult,
+} from "../services/offerRefresh.js";
+import {
+  checkTravelerDetails,
+  getMissingPassengerFields,
+  type TravelerDetails,
+} from "../services/travelerDetails.js";
+import { selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
   CheckoutSession,
   RankedFlight,
   SavedProfile,
+  SearchCriteria,
 } from "../types.js";
+
+export { getMissingPassengerFields };
 
 /**
  * HARD SAFETY WALL:
- * Agent 2 ONLY has access to these read/staging tools.
+ * Agent 2 ONLY has access to these tools. None of them can book or charge.
  * Neither Agent 1 nor Agent 2 may ever hold a create_order / confirm_booking tool.
  */
 export const BOOKING_AGENT_TOOL_NAMES = [
   "get_offer_details",
   "create_checkout_link",
+  "save_traveler_details",
+  "return_to_search",
 ] as const;
+
+/**
+ * The saved session plus details that only matter during one turn.
+ */
+export interface BookingAgentContext extends AgentSessionState {
+  userMessages?: string[];
+  priceChangedThisTurn?: boolean; // The traveler has not seen the new price yet
+  detailsSavedThisTurn?: boolean; // The traveler has not checked them yet
+  returnToSearch?: boolean;
+}
 
 const CHECKOUT_LINK_TTL_MS = 15 * 60 * 1000;
 
-export interface DuffelOfferLike {
+export interface DuffelOfferLike extends BaggageOffer {
   id: string;
   expires_at: string;
   total_amount: string;
@@ -45,16 +74,12 @@ export interface DuffelOfferLike {
       penalty_currency?: string | null;
     } | null;
   };
-  available_services?: Array<{
-    id: string;
-    type: string;
-    total_amount: string;
-    total_currency: string;
-    metadata?: { type?: string };
-  }>;
 }
 
 export interface BookingToolDeps {
+  expirePendingCheckoutSessions: (phoneNumber: string) => Promise<void>;
+  resolveFlight: (flight: RankedFlight, criteria: SearchCriteria) => Promise<SelectionResult>;
+  saveProfile: (profile: SavedProfile) => Promise<SavedProfile>;
   getDuffelOfferById: (offerId: string) => Promise<DuffelOfferLike>;
   getSavedProfileByPhone: (phoneNumber: string) => Promise<SavedProfile | null>;
   createCheckoutSession: (checkout: CheckoutSession) => Promise<CheckoutSession>;
@@ -64,8 +89,11 @@ export interface BookingToolDeps {
 }
 
 const defaultDeps: BookingToolDeps = {
-  getDuffelOfferById: async (offerId: string) =>
-    (await getDuffelOfferById(offerId)) as unknown as DuffelOfferLike,
+  expirePendingCheckoutSessions,
+  resolveFlight: (flight, criteria) =>
+    resolveSelectedFlight(flight, criteria, duffelOfferSource),
+  saveProfile,
+  getDuffelOfferById,
   getSavedProfileByPhone,
   createCheckoutSession,
   upsertSession,
@@ -74,46 +102,62 @@ const defaultDeps: BookingToolDeps = {
     (process.env.BASE_URL?.trim() || "http://localhost:3000").replace(/\/+$/, ""),
 };
 
-function isDuffelExpiredError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err);
-  const status = (err as { meta?: { status?: number }; status?: number })?.meta?.status ??
-    (err as { status?: number })?.status;
-  if (status === 404 || status === 410) {
-    return true;
-  }
-  return /expired|no longer available|not found|offer_no_longer_available/i.test(
-    message
-  );
-}
-
 /**
- * Validates that a SavedProfile has the minimum fields required by Duffel POST /air/orders.
+ * Checks the picked flight against live Duffel data, refreshing an expired offer, and keeps
+ * the session's options in step with what the traveler is told.
  */
-export function getMissingPassengerFields(
-  profile: SavedProfile | null,
-  passportRequired: boolean = false
-): string[] {
-  if (!profile) {
-    return ["savedProfile (full name, date of birth, email)"];
+async function refreshSelection(
+  selected: RankedFlight,
+  session: BookingAgentContext,
+  deps: BookingToolDeps
+): Promise<
+  | { status: "ready"; flight: RankedFlight }
+  | { status: "price_changed"; flight: RankedFlight; priceChange: PriceChange }
+  | { status: "unavailable"; alternatives: RankedFlight[] }
+  | { status: "error"; error: string }
+> {
+  if (!session.lastSearchCriteria) {
+    return { status: "error", error: "The original search details are missing. Search again." };
   }
 
-  const missing: string[] = [];
-  if (!profile.givenName?.trim()) missing.push("givenName");
-  if (!profile.familyName?.trim()) missing.push("familyName");
-  if (!profile.dateOfBirth?.trim()) missing.push("dateOfBirth");
-  if (!profile.email?.trim()) missing.push("email");
-
-  if (passportRequired) {
-    if (!profile.passportNumber?.trim()) missing.push("passportNumber");
-    if (!profile.passportExpiry?.trim()) missing.push("passportExpiry");
-    if (!profile.nationality?.trim()) missing.push("nationality");
+  let result: SelectionResult;
+  try {
+    result = await deps.resolveFlight(selected, session.lastSearchCriteria);
+  } catch (err) {
+    return {
+      status: "error",
+      error: `Failed to verify the live offer: ${getDuffelErrorInfo(err).message}`,
+    };
   }
 
-  return missing;
+  if (result.status === "unavailable") {
+    session.lastRankedFlights = result.alternatives;
+    await deps.upsertSession(session);
+    return result;
+  }
+
+  const { flight } = result;
+  session.lastRankedFlights = session.lastRankedFlights.map((existing) =>
+    existing === selected ? flight : existing
+  );
+  await deps.upsertSession(session);
+  if (result.status === "confirmed") return { status: "ready", flight };
+
+  session.priceChangedThisTurn = true;
+  return {
+    status: "price_changed",
+    flight,
+    priceChange: {
+      previousTotal: result.previousTotal,
+      previousCurrency: result.previousCurrency,
+      newTotal: flight.trueCost.totalTrueCost,
+      newCurrency: flight.trueCost.currency,
+    },
+  };
 }
 
-function resolveSelectedFlight(
-  session: AgentSessionState | undefined,
+function findSelectedFlight(
+  session: BookingAgentContext | undefined,
   offerId: string | null,
   optionRank: number | null
 ): RankedFlight | null {
@@ -198,6 +242,13 @@ export interface DetailedFareRules {
   changePenaltySummary: string;
 }
 
+export interface PriceChange {
+  previousTotal: number;
+  previousCurrency: string;
+  newTotal: number;
+  newCurrency: string;
+}
+
 export interface GetOfferDetailsResult {
   valid: boolean;
   expired: boolean;
@@ -208,7 +259,9 @@ export interface GetOfferDetailsResult {
   flightSummary?: RankedFlight;
   trueCost?: RankedFlight["trueCost"];
   requestedCheckedBags?: number;
-  extraCheckedBagAvailable?: boolean;
+  extraBagsUnavailable?: boolean;
+  priceChange?: PriceChange;
+  alternatives?: RankedFlight[];
   fareRules?: DetailedFareRules;
   traveler?: {
     profileId: string;
@@ -225,6 +278,9 @@ export interface GetOfferDetailsResult {
 export interface CreateCheckoutLinkResult {
   created: boolean;
   expired?: boolean;
+  priceChange?: PriceChange;
+  alternatives?: RankedFlight[];
+  extraBagsUnavailable?: boolean;
   missingPassengerFields?: string[];
   sessionId?: string;
   checkoutUrl?: string;
@@ -241,72 +297,48 @@ export interface CreateCheckoutLinkResult {
 
 export async function executeGetOfferDetails(
   input: { offerId: string | null; optionRank: number | null },
-  session: AgentSessionState | undefined,
+  session: BookingAgentContext | undefined,
   deps: BookingToolDeps = defaultDeps
 ): Promise<GetOfferDetailsResult> {
-  const selected = resolveSelectedFlight(session, input.offerId, input.optionRank);
-  const targetOfferId = selected?.offerId ?? input.offerId?.trim() ?? null;
-
-  if (!targetOfferId || !selected) {
+  const picked = findSelectedFlight(session, input.offerId, input.optionRank);
+  if (!session || !picked) {
     return {
       valid: false,
       expired: false,
       readyForCheckout: false,
       error:
-        "No matching flight option found in the current session. Please ask the traveler to search for flights first or specify Option 1 or Option 2.",
+        "No matching flight option found in the current session. Ask the traveler to choose Option 1 or Option 2, or call return_to_search if they want other flights.",
     };
   }
 
-  const now = deps.nowMs();
-  const cachedExpiresMs = Date.parse(selected.offerExpiresAt);
-  if (Number.isFinite(cachedExpiresMs) && cachedExpiresMs <= now) {
+  const checked = await refreshSelection(picked, session, deps);
+  if (checked.status === "error") {
+    return { valid: false, expired: false, readyForCheckout: false, error: checked.error };
+  }
+  if (checked.status === "unavailable") {
     return {
       valid: false,
       expired: true,
       readyForCheckout: false,
-      offerId: targetOfferId,
-      flightSummary: selected,
+      alternatives: checked.alternatives,
       message:
-        "This flight offer has expired. Do NOT create a checkout link; ask the traveler if they would like a fresh search for the same route.",
+        checked.alternatives.length > 0
+          ? "That flight is no longer on sale. Do NOT create a checkout link; present the alternatives as the new options and ask which one they want."
+          : "That flight is no longer on sale and no alternatives were found. Do NOT create a checkout link; offer to search another date.",
     };
   }
 
-  let liveOffer: DuffelOfferLike | null = null;
+  const selected = checked.flight;
+  let liveOffer: DuffelOfferLike;
   try {
-    liveOffer = await deps.getDuffelOfferById(targetOfferId);
+    liveOffer = await deps.getDuffelOfferById(selected.offerId);
   } catch (err) {
-    if (isDuffelExpiredError(err)) {
-      return {
-        valid: false,
-        expired: true,
-        readyForCheckout: false,
-        offerId: targetOfferId,
-        flightSummary: selected,
-        message:
-          "Duffel confirmed this flight offer has expired or is no longer available. Do NOT create a checkout link; offer to run a fresh flight search.",
-      };
-    }
-
-    const message = err instanceof Error ? err.message : String(err);
     return {
       valid: false,
       expired: false,
       readyForCheckout: false,
-      offerId: targetOfferId,
-      error: `Failed to verify live Duffel offer: ${message}`,
-    };
-  }
-
-  const liveExpiresMs = Date.parse(liveOffer.expires_at);
-  if (Number.isFinite(liveExpiresMs) && liveExpiresMs <= now) {
-    return {
-      valid: false,
-      expired: true,
-      readyForCheckout: false,
-      offerId: targetOfferId,
-      flightSummary: selected,
-      message:
-        "This flight offer just expired on Duffel. Do NOT create a checkout link; offer to refresh live fares.",
+      offerId: selected.offerId,
+      error: `Failed to verify the live offer: ${getDuffelErrorInfo(err).message}`,
     };
   }
 
@@ -330,21 +362,36 @@ export async function executeGetOfferDetails(
     profile?.defaultCheckedBags ??
     selected.checkedBagsIncluded;
 
-  const extraCheckedBagService = liveOffer.available_services?.find(
-    (s) => s.type === "baggage" && s.metadata?.type === "checked"
-  );
+  const extraBagsUnavailable = selectCheckedBags(liveOffer, requestedBags).unpriced > 0;
+  const messages: string[] = [];
+  if (checked.status === "price_changed") {
+    messages.push(
+      "The price changed. Tell the traveler the previous and new total and ask whether they accept. Do NOT create a checkout link in this reply."
+    );
+  }
+  if (missingPassengerFields.length > 0) {
+    messages.push(
+      "Traveler details are incomplete. Do NOT create a checkout link yet; ask only for the missing details, then call save_traveler_details."
+    );
+  }
+  if (extraBagsUnavailable) {
+    messages.push(
+      "The airline does not sell the extra checked bag online. Say so and ask whether to continue without it or choose another option."
+    );
+  }
 
   return {
     valid: true,
     expired: false,
-    readyForCheckout: missingPassengerFields.length === 0,
+    readyForCheckout: messages.length === 0,
     offerId: selected.offerId,
     rank: selected.rank,
     offerExpiresAt: liveOffer.expires_at,
     flightSummary: selected,
     trueCost: selected.trueCost,
     requestedCheckedBags: requestedBags,
-    extraCheckedBagAvailable: Boolean(extraCheckedBagService),
+    extraBagsUnavailable,
+    ...(checked.status === "price_changed" ? { priceChange: checked.priceChange } : {}),
     fareRules: detailedFareRules,
     traveler: profile
       ? {
@@ -356,18 +403,13 @@ export async function executeGetOfferDetails(
       : null,
     passportRequired,
     missingPassengerFields,
-    ...(missingPassengerFields.length > 0
-      ? {
-          message:
-            "Traveler profile is incomplete. Do NOT create a checkout link yet; ask only for the missing passenger details.",
-        }
-      : {}),
+    ...(messages.length > 0 ? { message: messages.join(" ") } : {}),
   };
 }
 
 export async function executeCreateCheckoutLink(
-  input: { offerId: string },
-  session: AgentSessionState | undefined,
+  input: { offerId: string; continueWithoutExtraBags?: boolean },
+  session: BookingAgentContext | undefined,
   deps: BookingToolDeps = defaultDeps
 ): Promise<CreateCheckoutLinkResult> {
   if (!session) {
@@ -376,13 +418,26 @@ export async function executeCreateCheckoutLink(
       error: "Active session context is required to create a checkout link.",
     };
   }
+  if (session.priceChangedThisTurn) {
+    return {
+      created: false,
+      error:
+        "The price changed and the traveler has not accepted it yet. Tell them the new total and wait for their answer.",
+    };
+  }
 
-  const targetOfferId = input.offerId.trim();
-  const selected = session.lastRankedFlights.find(
-    (f) => f.offerId === targetOfferId
+  if (session.detailsSavedThisTurn) {
+    return {
+      created: false,
+      error:
+        "The traveler has not checked the saved details yet. Repeat the details, ask if they are correct, and wait for their answer.",
+    };
+  }
+
+  const picked = session.lastRankedFlights.find(
+    (f) => f.offerId === input.offerId.trim()
   );
-
-  if (!selected) {
+  if (!picked) {
     return {
       created: false,
       error:
@@ -390,44 +445,50 @@ export async function executeCreateCheckoutLink(
     };
   }
 
-  const now = deps.nowMs();
-  const cachedExpiresMs = Date.parse(selected.offerExpiresAt);
-  if (Number.isFinite(cachedExpiresMs) && cachedExpiresMs <= now) {
+  const checked = await refreshSelection(picked, session, deps);
+  if (checked.status === "error") {
+    return { created: false, error: checked.error };
+  }
+  if (checked.status === "unavailable") {
     return {
       created: false,
       expired: true,
+      alternatives: checked.alternatives,
       error:
-        "Cannot create checkout link because the flight offer has expired. Ask the traveler to run a fresh search.",
+        "That flight is no longer on sale. Present the alternatives as the new options, or offer to search another date if there are none.",
+    };
+  }
+  if (checked.status === "price_changed") {
+    return {
+      created: false,
+      priceChange: checked.priceChange,
+      error:
+        "The price changed. Tell the traveler the previous and new total and ask whether they accept.",
     };
   }
 
-  // Re-verify live Duffel validity before generating a checkout URL
+  const selected = checked.flight;
+  const now = deps.nowMs();
   let liveOffer: DuffelOfferLike;
   try {
-    liveOffer = await deps.getDuffelOfferById(targetOfferId);
+    liveOffer = await deps.getDuffelOfferById(selected.offerId);
   } catch (err) {
-    if (isDuffelExpiredError(err)) {
-      return {
-        created: false,
-        expired: true,
-        error:
-          "Cannot create checkout link because the Duffel offer has expired. Offer to refresh live fares.",
-      };
-    }
-    const message = err instanceof Error ? err.message : String(err);
     return {
       created: false,
-      error: `Unable to verify live offer before checkout link generation: ${message}`,
+      error: `Unable to verify live offer before checkout link generation: ${getDuffelErrorInfo(err).message}`,
     };
   }
-
   const liveExpiresMs = Date.parse(liveOffer.expires_at);
-  if (Number.isFinite(liveExpiresMs) && liveExpiresMs <= now) {
+
+  const requestedBags =
+    session.lastSearchCriteria?.checkedBags ?? selected.checkedBagsIncluded;
+  const dropExtraBags = selectCheckedBags(liveOffer, requestedBags).unpriced > 0;
+  if (dropExtraBags && !input.continueWithoutExtraBags) {
     return {
       created: false,
-      expired: true,
+      extraBagsUnavailable: true,
       error:
-        "Cannot create checkout link because the live Duffel offer has expired.",
+        "The airline does not sell the extra checked bag online. Ask whether to continue without it or choose another option.",
     };
   }
 
@@ -455,6 +516,20 @@ export async function executeCreateCheckoutLink(
   const detailedFareRules = buildDetailedFareRules(selected, liveOffer);
   const snapshotFlight: RankedFlight = {
     ...selected,
+    ...(dropExtraBags
+      ? {
+          requestedCheckedBags: selected.checkedBagsIncluded,
+          trueCost: {
+            ...selected.trueCost,
+            mandatoryBagFee: 0,
+            bagFeeEstimated: false,
+            totalTrueCost:
+              Math.round(
+                (selected.trueCost.totalTrueCost - selected.trueCost.mandatoryBagFee) * 100
+              ) / 100,
+          },
+        }
+      : { requestedCheckedBags: requestedBags }),
     offerExpiresAt: liveOffer.expires_at,
     fareRules: {
       refundable: detailedFareRules.refundable,
@@ -476,6 +551,7 @@ export async function executeCreateCheckoutLink(
     expiresAt: expiresAtIso,
   };
 
+  await deps.expirePendingCheckoutSessions(session.phoneNumber);
   const saved = await deps.createCheckoutSession(pendingCheckout);
 
   session.activeAgent = "booking_agent";
@@ -519,7 +595,79 @@ const createCheckoutLinkParams = z.object({
     .string()
     .min(1)
     .describe("Exact Duffel offer ID (off_...) verified as non-expired by get_offer_details."),
+  continueWithoutExtraBags: z
+    .boolean()
+    .describe(
+      "True only if you told the traveler the extra checked bag is unavailable and they agreed to fly without it."
+    ),
 });
+
+const saveTravelerDetailsParams = z.object({
+  title: z.enum(["mr", "ms", "mrs"]).nullable(),
+  givenName: z.string().nullable().describe("First name exactly as written by the traveler."),
+  familyName: z.string().nullable().describe("Family name exactly as written by the traveler."),
+  dateOfBirth: z.string().nullable().describe("YYYY-MM-DD"),
+  email: z.string().nullable(),
+  passportNumber: z.string().nullable(),
+  passportExpiry: z.string().nullable().describe("YYYY-MM-DD"),
+  nationality: z.string().nullable().describe("Two-letter country code, e.g. AE or EG."),
+});
+
+export async function executeSaveTravelerDetails(
+  input: TravelerDetails,
+  session: BookingAgentContext | undefined,
+  deps: BookingToolDeps = defaultDeps
+) {
+  if (!session) {
+    return { saved: false, message: "Active session context is required." };
+  }
+
+  const profile = await resolveProfile(session, deps);
+  const { accepted, ...problems } = checkTravelerDetails(
+    input,
+    profile,
+    session.userMessages ?? [],
+    deps.nowMs()
+  );
+  const merged = {
+    ...profile,
+    ...accepted,
+    id: profile?.id ?? `prof_${crypto.randomUUID()}`,
+    phoneNumber: session.phoneNumber,
+    defaultCheckedBags:
+      profile?.defaultCheckedBags ?? session.lastSearchCriteria?.checkedBags ?? 1,
+    preferredLanguage: profile?.preferredLanguage ?? session.language,
+  } as SavedProfile;
+
+  const missing = getMissingPassengerFields(merged);
+  if (missing.length > 0 || Object.keys(accepted).length === 0) {
+    return {
+      saved: false,
+      missing,
+      ...problems,
+      message:
+        "Nothing was saved. Ask for the missing or invalid details. Names must be in English letters as on the passport, the traveler must be an adult, and details in notSaid must come from the traveler, not from you.",
+    };
+  }
+
+  merged.gender = profile?.gender ?? inferGenderFromTitle(merged.title);
+  session.savedProfile = await deps.saveProfile(merged);
+  session.detailsSavedThisTurn = true;
+  await deps.upsertSession(session);
+  return {
+    saved: true,
+    ...problems,
+    details: {
+      title: merged.title,
+      fullName: `${merged.givenName} ${merged.familyName}`,
+      dateOfBirth: merged.dateOfBirth,
+      email: merged.email,
+      nationality: merged.nationality ?? null,
+    },
+    message:
+      "Repeat these details back so the traveler can check them, writing the birth month as a word.",
+  };
+}
 
 /**
  * Factory allowing dependency injection in automated unit/eval tests while exporting
@@ -531,7 +679,7 @@ export function createBookingTools(deps: BookingToolDeps = defaultDeps) {
     description:
       "Verify live Duffel offer validity/expiration, exact airline refund/change rules, True-Cost breakdown, and traveler profile readiness before generating a checkout link.",
     parameters: getOfferDetailsParams,
-    execute: async (input, runContext?: RunContext<AgentSessionState>) =>
+    execute: async (input, runContext?: RunContext<BookingAgentContext>) =>
       executeGetOfferDetails(input, runContext?.context, deps),
   });
 
@@ -540,13 +688,40 @@ export function createBookingTools(deps: BookingToolDeps = defaultDeps) {
     description:
       "Create a time-limited, 1-tap Confirm & Pay checkout URL in Supabase for a verified, non-expired flight offer. Does NOT book or charge the flight.",
     parameters: createCheckoutLinkParams,
-    execute: async (input, runContext?: RunContext<AgentSessionState>) =>
+    execute: async (input, runContext?: RunContext<BookingAgentContext>) =>
       executeCreateCheckoutLink(input, runContext?.context, deps),
   });
 
-  return { getOfferDetailsTool, createCheckoutLinkTool };
+  const saveTravelerDetailsTool = tool({
+    name: "save_traveler_details",
+    description:
+      "Save the traveler's own passenger details once they have written all of them. Only use values from their messages.",
+    parameters: saveTravelerDetailsParams,
+    execute: async (input, runContext?: RunContext<BookingAgentContext>) =>
+      executeSaveTravelerDetails(input, runContext?.context, deps),
+  });
+
+  const returnToSearchTool = tool({
+    name: "return_to_search",
+    description:
+      "Hand the traveler's message to the search agent when they want different flights: another route, date, cabin, number of bags, time, or a cheaper option.",
+    parameters: z.object({}),
+    execute: async (_input, runContext?: RunContext<BookingAgentContext>) => {
+      if (runContext) runContext.context.returnToSearch = true;
+      return "Handed over to the search agent.";
+    },
+  });
+
+  return {
+    getOfferDetailsTool,
+    createCheckoutLinkTool,
+    saveTravelerDetailsTool,
+    returnToSearchTool,
+  };
 }
 
 const defaultTools = createBookingTools(defaultDeps);
 export const getOfferDetailsTool = defaultTools.getOfferDetailsTool;
 export const createCheckoutLinkTool = defaultTools.createCheckoutLinkTool;
+export const saveTravelerDetailsTool = defaultTools.saveTravelerDetailsTool;
+export const returnToSearchTool = defaultTools.returnToSearchTool;

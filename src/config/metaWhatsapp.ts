@@ -1,6 +1,7 @@
 // src/config/metaWhatsapp.ts
 import crypto from "node:crypto";
 import type { Request } from "express";
+import { isPublicDeployment } from "./environment.js";
 import { normalizeWhatsAppNumber, type SendWhatsAppResult } from "./twilio.js";
 
 const DEFAULT_GRAPH_API_VERSION = "v22.0";
@@ -78,6 +79,11 @@ export function validateMetaWebhookSignature(
   const appSecret =
     appSecretOverride ?? process.env.META_WHATSAPP_APP_SECRET?.trim() ?? "";
   if (!appSecret) {
+    if (isPublicDeployment()) {
+      console.warn(
+        "[MetaWhatsApp] META_WHATSAPP_APP_SECRET is not set, so forged messages cannot be detected."
+      );
+    }
     return true;
   }
 

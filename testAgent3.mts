@@ -46,7 +46,7 @@ process.env.DUFFEL_ACCESS_TOKEN = "duffel_test_fake";
 process.env.GEMINI_API_KEY = ""; // Forces the deterministic alert
 
 const { getDuffelClient } = await import("./src/config/duffel.js");
-const { runDisruptionAgent, confirmDisruptionRebooking } = await import("./disruptionAgent.js");
+const { runDisruptionAgent, confirmDisruptionRebooking } = await import("./src/agents/disruptionAgent.js");
 
 const profile = {
   id: "prof_1",
@@ -309,6 +309,43 @@ result = await confirm(event.disruptionEventId, "off_a");
 assert.equal(result.code, "REBOOKED");
 assert.equal(result.newPnr, "PNR1");
 assert.equal(created.length, 1);
+
+// The live server only lets the team's key through; without a key Agent 3 stays off
+const { createApp } = await import("./src/server.js");
+const server = createApp().listen(0, "127.0.0.1");
+await new Promise((resolve) => server.once("listening", resolve));
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const call = async (path: string, key?: string, body?: Row) =>
+  (
+    await fetch(base + path, {
+      method: body ? "POST" : "GET",
+      headers: { "content-type": "application/json", ...(key ? { "x-disruption-key": key } : {}) },
+      body: body && JSON.stringify(body),
+    })
+  ).status;
+const endpoints: Array<[string, Row?]> = [
+  ["/webhook/disruption", { orderId: "original", status: "CANCELLED" }],
+  ["/api/trigger-disruption", { orderId: "original", status: "CANCELLED" }],
+  ["/api/confirm-rebooking", { disruptionEventId: "x", offerId: "y" }],
+  ["/api/disruptions"],
+];
+
+reset();
+process.env.NODE_ENV = "production";
+delete process.env.DISRUPTION_API_KEY;
+for (const [path, body] of endpoints) assert.equal(await call(path, "x", body), 503, path);
+process.env.DISRUPTION_API_KEY = "team-key";
+for (const [path, body] of endpoints) {
+  assert.equal(await call(path, undefined, body), 401, path);
+  assert.equal(await call(path, "wrong", body), 401, path);
+}
+assert.equal(tables.disruption_events.length, 0, "Refused calls must do nothing");
+const allowed = [];
+for (const [path, body] of endpoints) allowed.push(await call(path, "team-key", body));
+assert.deepEqual(allowed, [200, 200, 404, 200]);
+assert.equal(tables.disruption_events.length, 2);
+assert.equal(await call("/health"), 200);
+assert.equal(await call("/simulator.html"), 200);
 
 console.log("All Agent 3 disruption tests passed.");
 process.exit(0);
