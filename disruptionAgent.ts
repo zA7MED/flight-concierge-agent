@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import OpenAI from "openai";
-import { getDuffelClient } from "./src/config/duffel.js";
+import { getDuffelClient, getDuffelErrorInfo } from "./src/config/duffel.js";
 import {
   GEMINI_OPENAI_BASE_URL,
   getGeminiModelCandidates,
@@ -12,7 +12,7 @@ import {
   getBookedOrderById,
   getSavedProfileByPhone,
   getSupabaseClient,
-  inferGenderFromTitle,
+  saveBookedOrder,
 } from "./src/config/supabase.js";
 import {
   parseIsoDurationToMinutes,
@@ -21,6 +21,7 @@ import {
 import type {
   BookedOrder,
   CabinClass,
+  RankedFlight,
   SavedProfile,
   SupportedLanguage,
 } from "./src/types.js";
@@ -32,10 +33,12 @@ const MINOR_DELAY_THRESHOLD_MINS = 120;
 const ARRIVAL_DELAY_HOURLY_USD = 50;
 const EXTRA_STOP_PENALTY_USD = 75;
 const CABIN_DOWNGRADE_PENALTY_PER_TIER_USD = 150;
+const MISSING_BAG_COST_USD = 35; // Same estimate Agent 1 uses when Duffel has no bag price
 
 const DUFFEL_SEARCH_TIMEOUT_MS = 5500;
 const DUFFEL_OFFER_GET_TIMEOUT_MS = 3500;
 const DUFFEL_ORDER_CREATE_TIMEOUT_MS = 20000;
+const SUPABASE_WRITE_TIMEOUT_MS = 3000;
 const GEMINI_CALL_TIMEOUT_MS = 3200;
 const SLA_TARGET_MS = 10_000;
 
@@ -79,6 +82,7 @@ export interface TriggerDisruptionInput {
   phoneNumber?: string;
   passengerCount?: number;
   cabinClass?: CabinClass;
+  checkedBags?: number; // Per traveler
   originalFare?: number;
   originalCurrency?: string;
   originalStops?: number;
@@ -103,6 +107,7 @@ export interface NormalizedDisruptionContext {
   phoneNumber: string | null;
   passengerCount: number;
   cabinClass: CabinClass;
+  checkedBags: number;
   originalFare: number;
   originalCurrency: string;
   originalStops: number;
@@ -123,6 +128,8 @@ export interface TrueCostRecoveryBreakdown {
   extraStops: number;
   extraStopsCost: number;
   cabinDowngradePenalty: number;
+  missingBags: number;
+  missingBagCost: number;
   totalTrueCost: number;
   rankScore: number;
 }
@@ -146,6 +153,7 @@ export interface RecoveryOption {
   stops: number;
   cabinClass: CabinClass;
   baggageIncluded: string;
+  checkedBagsIncluded: number;
   passengerCount: number;
   fareTotal: number;
   currency: string;
@@ -220,6 +228,12 @@ export interface ConfirmRebookingResult {
   | "OFFER_EXPIRED_NO_REPLACEMENT"
   | "PASSENGER_COUNT_MISMATCH"
   | "DISRUPTION_NOT_FOUND"
+  | "OFFER_NOT_PRESENTED"
+  | "CONFIRMATION_REQUIRED"
+  | "PASSENGER_DETAILS_REQUIRED"
+  | "ALREADY_REBOOKED"
+  | "BOOKING_CHECK_FAILED"
+  | "ORDER_STATUS_UNKNOWN"
   | "DUFFEL_ORDER_FAILED";
   rebookingId: string;
   disruptionEventId: string;
@@ -238,6 +252,8 @@ export interface ConfirmRebookingResult {
   originalOfferId: string;
   executedOfferId: string | null;
   message: string;
+  updatedOptions?: RecoveryOption[]; // Set with CONFIRMATION_REQUIRED
+  missingPassengerFields?: string[]; // Set with PASSENGER_DETAILS_REQUIRED
   supabasePersisted: boolean;
   supabaseWarning: string | null;
   latencyMs: number;
@@ -255,6 +271,7 @@ interface StoredDisruptionRecord {
   logs: string[];
   latencyMs: number;
   createdAt: string;
+  source?: "supabase" | "memory";
 }
 
 // Auxiliary in-memory store used only if Supabase migration has not yet been applied
@@ -349,12 +366,55 @@ function normalizeCabinClass(value?: string): CabinClass {
   return "economy";
 }
 
+/**
+ * Duffel times are already local to the airport, so they are shown without conversion.
+ */
 function formatShortTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return date.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  return iso.slice(0, 16).replace("T", " ");
+}
+
+/**
+ * Makes "BA 1516", "BA1516" and "EK 0924", "EK924" comparable.
+ */
+function normalizeFlightNumber(flightNumber: string): string {
+  return flightNumber
+    .replace(/\s+/g, "")
+    .toUpperCase()
+    .replace(/^([A-Z0-9]{2})0+(?=\d)/, "$1");
+}
+
+function getSegmentFlightNumber(
+  segment: RankableOffer["slices"][number]["segments"][number]
+): string {
+  return normalizeFlightNumber(
+    `${segment.marketing_carrier.iata_code ?? ""}${segment.marketing_carrier_flight_number}`
+  );
+}
+
+function isDisruptedFlight(offer: RankableOffer, ctx: NormalizedDisruptionContext): boolean {
+  const disrupted = normalizeFlightNumber(ctx.flightNumber);
+  return offer.slices.some((slice) =>
+    slice.segments.some(
+      (segment) =>
+        getSegmentFlightNumber(segment) === disrupted &&
+        segment.departing_at.slice(0, 10) === ctx.departureDate
+    )
+  );
+}
+
+function isOfferExpired(offer: { expires_at: string }): boolean {
+  return Date.parse(offer.expires_at) <= Date.now();
+}
+
+/**
+ * Checked bags per traveler on the original booking, included or paid for.
+ */
+function getBookedBags(order: BookedOrder): number {
+  const paidForBags = order.flight.trueCost.mandatoryBagFee > 0;
+  return Math.max(
+    order.flight.checkedBagsIncluded,
+    paidForBags ? Math.max(1, order.passenger.defaultCheckedBags) : 0
+  );
 }
 
 function formatDuffelError(err: unknown): string {
@@ -527,7 +587,7 @@ async function resolveDisruptionContext(
     input.passengerName?.trim() ||
     (savedProfile
       ? `${savedProfile.givenName} ${savedProfile.familyName}`
-      : "Ahmed");
+      : "Traveler");
 
   const language: SupportedLanguage =
     input.language ?? savedProfile?.preferredLanguage ?? "en";
@@ -551,6 +611,11 @@ async function resolveDisruptionContext(
     phoneNumber: phoneToLookup,
     passengerCount,
     cabinClass,
+    checkedBags: Math.max(
+      0,
+      input.checkedBags ??
+        (existingOrder ? getBookedBags(existingOrder) : savedProfile?.defaultCheckedBags ?? 0)
+    ),
     originalFare,
     originalCurrency,
     originalStops: Math.max(
@@ -609,6 +674,7 @@ async function searchDuffelReplacementOffers(
 // ---------------------------------------------------------------------------
 // Deterministic True-Cost Recovery Scoring & Top-3 Selection (FR-4.2)
 // Formula: True-Cost = ΔFare + (Arrival Delay Hours × $50) + (Extra Stops × $75) + Cabin Downgrade Penalty
+//          + (Missing Checked Bags × $35 per traveler)
 // ---------------------------------------------------------------------------
 interface ScoredCandidate {
   offer: RankableOffer;
@@ -624,6 +690,7 @@ interface ScoredCandidate {
   stops: number;
   offerCabin: CabinClass;
   baggageIncluded: string;
+  checkedBagsIncluded: number;
   fareTotal: number;
   currency: string;
   costBreakdown: TrueCostRecoveryBreakdown;
@@ -661,17 +728,21 @@ function isFreshDuffelOffer(
   if (offer.passengers.length !== passengerCount) {
     return false;
   }
-  // Compare expires_at against Duffel's own server created_at to avoid local clock skew
-  const expiresMs = Date.parse(offer.expires_at);
-  const createdMs = Date.parse(offer.created_at);
-  if (
-    Number.isFinite(expiresMs) &&
-    Number.isFinite(createdMs) &&
-    expiresMs <= createdMs
-  ) {
-    return false;
-  }
-  return true;
+  return !isOfferExpired(offer);
+}
+
+function getFareRules(offer: RankableOffer): RecoveryOption["fareRules"] {
+  const change = offer.conditions.change_before_departure;
+  const changeable = change?.allowed ?? false;
+  return {
+    refundable: offer.conditions.refund_before_departure?.allowed ?? false,
+    changeable,
+    changePenaltySummary: !changeable
+      ? "Non-changeable fare"
+      : change?.penalty_amount
+        ? `Changeable (${change.penalty_amount} ${change.penalty_currency ?? offer.total_currency} fee)`
+        : "Changeable (no airline fee)",
+  };
 }
 
 function isOfferWithinRecoveryWindow(
@@ -772,8 +843,13 @@ function scoreAndSelectTop3Offers(
       cabinDowngradeTiers * CABIN_DOWNGRADE_PENALTY_PER_TIER_USD
     );
 
+    const checkedBags = getIncludedCheckedBagsCount(offer);
+    const missingBags = Math.max(0, ctx.checkedBags - checkedBags);
+    const missingBagCost = round2(missingBags * MISSING_BAG_COST_USD * ctx.passengerCount);
+
     const totalTrueCost = round2(
       fareDifference +
+      missingBagCost +
       arrivalDelayCost +
       extraStopsCost +
       cabinDowngradePenalty
@@ -781,6 +857,7 @@ function scoreAndSelectTop3Offers(
 
     const rankScore = round2(
       rawFareDifference +
+      missingBagCost +
       arrivalDelayCost +
       extraStopsCost +
       cabinDowngradePenalty
@@ -804,11 +881,14 @@ function scoreAndSelectTop3Offers(
         )
       );
 
-    const checkedBags = getIncludedCheckedBagsCount(offer);
-    const baggageIncluded =
+    const includedLabel =
       checkedBags > 0
         ? `${checkedBags} Checked Bag${checkedBags > 1 ? "s" : ""} Included`
         : "Carry-on Included";
+    const baggageIncluded =
+      missingBags > 0
+        ? `${includedLabel} (${missingBags} checked bag${missingBags > 1 ? "s" : ""} per traveler NOT included)`
+        : includedLabel;
 
     const sameAirlineBonus =
       airlineIata.toUpperCase() === ctx.originalAirlineIata ? -120 : 0;
@@ -817,16 +897,6 @@ function scoreAndSelectTop3Offers(
     const convenienceScore = round2(
       rankScore + directBonus + sameAirlineBonus + cabinMatchBonus
     );
-
-    const refundAllowed =
-      offer.conditions.refund_before_departure?.allowed ?? false;
-    const changeCond = offer.conditions.change_before_departure;
-    const changeable = changeCond?.allowed ?? false;
-    const changePenaltySummary = changeable
-      ? changeCond?.penalty_amount
-        ? `Changeable (${changeCond.penalty_amount} ${changeCond.penalty_currency ?? offer.total_currency} fee)`
-        : "Changeable (no airline fee)"
-      : "Non-changeable fare";
 
     return {
       offer,
@@ -842,6 +912,7 @@ function scoreAndSelectTop3Offers(
       stops,
       offerCabin,
       baggageIncluded,
+      checkedBagsIncluded: checkedBags,
       fareTotal: offerFare,
       currency: offer.total_currency,
       costBreakdown: {
@@ -855,15 +926,13 @@ function scoreAndSelectTop3Offers(
         extraStops,
         extraStopsCost,
         cabinDowngradePenalty,
+        missingBags,
+        missingBagCost,
         totalTrueCost,
         rankScore,
       },
       convenienceScore,
-      fareRules: {
-        refundable: refundAllowed,
-        changeable,
-        changePenaltySummary,
-      },
+      fareRules: getFareRules(offer),
     };
   });
 
@@ -961,6 +1030,7 @@ function scoreAndSelectTop3Offers(
       stops: item.stops,
       cabinClass: item.offerCabin,
       baggageIncluded: item.baggageIncluded,
+      checkedBagsIncluded: item.checkedBagsIncluded,
       passengerCount: ctx.passengerCount,
       fareTotal: item.fareTotal,
       currency: item.currency,
@@ -982,6 +1052,12 @@ interface GeminiRecoveryCopy {
   optionReasons: Record<string, string>;
 }
 
+const CATEGORY_LABELS_AR: Record<RecoveryCategory, string> = {
+  "Fastest Arrival": "أسرع وصول",
+  "Best Value": "أفضل قيمة",
+  "Most Convenient": "الأنسب",
+};
+
 function buildFallbackRecoveryCopy(
   ctx: NormalizedDisruptionContext,
   options: RecoveryOption[]
@@ -993,6 +1069,13 @@ function buildFallbackRecoveryCopy(
         ? "has a missed connection"
         : `is delayed by ${ctx.delayMinutes} minutes`;
 
+  const statusTextAr =
+    ctx.status === "CANCELLED"
+      ? "تم إلغاؤها"
+      : ctx.status === "MISSED_CONNECTION"
+        ? "فاتتك فيها رحلة المواصلة"
+        : `تأخرت ${ctx.delayMinutes} دقيقة`;
+
   const optionReasons: Record<string, string> = {};
   for (const opt of options) {
     optionReasons[opt.offerId] = opt.aiRationale;
@@ -1003,9 +1086,22 @@ function buildFallbackRecoveryCopy(
       `${o.rank}. [${o.category}] ${o.airline} (${o.flightNumber}) — Departs ${o.departure}, ${o.stops === 0 ? "Direct" : `${o.stops} stop(s)`}, ${o.fareTotal} ${o.currency} (True-Cost score: $${o.trueCost})`
   );
 
+  const linesAr = options.map(
+    (o) =>
+      `${o.rank}. [${CATEGORY_LABELS_AR[o.category]}] ${o.airline} (${o.flightNumber}) - المغادرة ${o.departure}، ${o.stops === 0 ? "مباشرة" : `عدد التوقفات: ${o.stops}`}، ${o.fareTotal} ${o.currency}${o.costBreakdown.missingBags > 0 ? "، بدون شنطة مشحونة كافية" : ""}`
+  );
+  const alertAr = [
+    `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) ${statusTextAr}. وجدنا لك هذه البدائل (عدد المسافرين: ${ctx.passengerCount}):`,
+    ...linesAr,
+    "اختر أحد الخيارات للتأكيد. لن يتم حجز أي شيء قبل موافقتك.",
+  ].join("\n");
+
   return {
     reasoningSummary: `Selected top ${options.length} Duffel Sandbox alternatives for ${ctx.passengerCount} passenger(s) on ${ctx.originIata}➔${ctx.destinationIata} optimizing arrival speed, True-Cost impact, and cabin/routing convenience.`,
-    passengerAlert: `Hi ${ctx.passengerName}, we detected that your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) ${statusText}. To protect your trip for ${ctx.passengerCount} traveler(s), we found ${options.length} ready-to-confirm replacement options:\n${lines.join("\n")}\nTap any option to confirm your instant 1-tap rebooking.`,
+    passengerAlert:
+      ctx.language === "ar"
+        ? alertAr
+        : `Hi ${ctx.passengerName}, we detected that your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) ${statusText}. To protect your trip for ${ctx.passengerCount} traveler(s), we found ${options.length} ready-to-confirm replacement options:\n${lines.join("\n")}\nTap any option to confirm your instant 1-tap rebooking.`,
     optionReasons,
   };
 }
@@ -1068,7 +1164,10 @@ async function generateGeminiRecoveryCopy(
   Generate a concise reasoning summary and an empathetic, clear passenger notification for a disrupted itinerary.
   STRICT RULES:
   - Use ONLY the exact flight numbers, airlines, times, and prices provided below. Never invent numbers.
-  - Emphasize that all ${ctx.passengerCount} passenger(s) are kept together on the same PNR.
+  - Say that all ${ctx.passengerCount} passenger(s) will travel together on one new booking.
+- Never say the current booking number (PNR) stays the same. Rebooking creates a new PNR.
+- Nothing is booked yet. The passenger must choose and confirm an option first.
+- If baggageIncluded says a checked bag is NOT included, mention it.
   - Reply in ${ctx.language === "ar" ? "natural warm Arabic (with clear flight codes)" : "clear, empathetic English"}.
   - Return strictly valid JSON with keys: "reasoningSummary" (string, max 2 sentences), "passengerAlert" (string, concise WhatsApp/iOS alert), and "optionReasons" (object mapping each offerId to a 1-sentence reason).
 
@@ -1226,7 +1325,9 @@ async function fetchDisruptionEventById(
     );
 
     if (!error && data) {
+      const remembered = memoryDisruptionStore.get(disruptionEventId)?.context;
       return {
+        source: "supabase",
         context: {
           disruptionEventId: data.id,
           orderId: data.order_id,
@@ -1236,24 +1337,25 @@ async function fetchDisruptionEventById(
           originIata: data.origin_iata,
           destinationIata: data.destination_iata,
           departureDate: data.departure_date,
-          scheduledArrivalTime: null,
+          scheduledArrivalTime: remembered?.scheduledArrivalTime ?? null,
           status: data.status,
           delayMinutes: data.delay_minutes,
           passengerName: data.passenger_name ?? "Passenger",
-          phoneNumber: null,
+          phoneNumber: remembered?.phoneNumber ?? null,
           passengerCount: data.passenger_count ?? 1,
           cabinClass: normalizeCabinClass(data.cabin_class),
+          checkedBags: remembered?.checkedBags ?? 0,
           originalFare: Number(data.original_fare ?? 0),
           originalCurrency: data.original_currency ?? "USD",
-          originalStops: 0,
+          originalStops: remembered?.originalStops ?? 0,
           originalAirlineIata:
             String(data.flight_number || "")
               .replace(/\s+/g, "")
               .slice(0, 2)
               .toUpperCase() || "EK",
-          language: "en",
+          language: remembered?.language ?? "en",
           simulateZeroAlternatives: false,
-          savedProfile: null,
+          savedProfile: remembered?.savedProfile ?? null,
         },
         options: Array.isArray(data.ranked_options) ? data.ranked_options : [],
         recoveryStatus: data.recovery_status,
@@ -1270,7 +1372,8 @@ async function fetchDisruptionEventById(
     // Fall back to memory store
   }
 
-  return memoryDisruptionStore.get(disruptionEventId) ?? null;
+  const inMemory = memoryDisruptionStore.get(disruptionEventId);
+  return inMemory ? { ...inMemory, source: "memory" } : null;
 }
 
 async function persistRebookingAuditToSupabase(params: {
@@ -1505,7 +1608,10 @@ export async function runDisruptionAgent(
     }
   }
 
-  const top3Options = scoreAndSelectTop3Offers(rawOffers, ctx);
+  const top3Options = scoreAndSelectTop3Offers(
+    rawOffers.filter((offer) => !isDisruptedFlight(offer, ctx)),
+    ctx
+  );
 
   // FR-4.4: Zero alternatives or Duffel API timeout/failure -> Escalation & Refund/Voucher guidance
   if (top3Options.length === 0) {
@@ -1518,7 +1624,9 @@ export async function runDisruptionAgent(
         ? "Eligible for full airline involuntary refund or travel voucher under passenger protection rules. Human concierge escalation flagged."
         : "No same-day/24h rebooking inventory found. Flagged for priority human concierge desk & airline re-protection voucher.";
 
-    const escalationAlert = `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) encountered a major disruption and no automated Duffel rebooking inventory is currently available within 24 hours for ${ctx.passengerCount} traveler(s). Our human concierge team has been alerted to process an involuntary refund, travel voucher, or interline re-protection for you immediately.`;
+    const escalationAlert = ctx.language === "ar"
+      ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) تأثرت بتغيير كبير، ولم نجد رحلات بديلة متاحة خلال 24 ساعة (عدد المسافرين: ${ctx.passengerCount}). حوّلنا طلبك إلى فريق خدمة العملاء لمتابعة الاسترداد أو إيجاد بديل.`
+      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) encountered a major disruption and no automated Duffel rebooking inventory is currently available within 24 hours for ${ctx.passengerCount} traveler(s). Our human concierge team has been alerted to process an involuntary refund, travel voucher, or interline re-protection for you immediately.`;
 
     logStep(logs, startMs, `🛟 ${escalationReason} Flagged for human escalation.`);
 
@@ -1672,90 +1780,238 @@ type DuffelCreateOrderPassengers = Parameters<
   ReturnType<typeof getDuffelClient>["orders"]["create"]
 >[0]["passengers"];
 
-async function buildDuffelPassengersForOffer(
+type RebookingPassengerInput = NonNullable<ConfirmRebookingInput["passengers"]>[number];
+
+/**
+ * Builds Duffel passengers from supplied details and the lead traveler's saved profile.
+ * Nothing is invented: every detail we do not have is listed in `missing`. Companions may
+ * share the lead traveler's email and phone number as their contact.
+ */
+function buildDuffelPassengers(
   offer: RankableOffer,
-  ctx: NormalizedDisruptionContext,
-  overridePassengers?: ConfirmRebookingInput["passengers"]
-): Promise<DuffelCreateOrderPassengers> {
-  let profile: SavedProfile | null = ctx.savedProfile;
+  leadProfile: SavedProfile | null,
+  supplied: RebookingPassengerInput[] = []
+): { passengers: DuffelCreateOrderPassengers; missing: string[] } {
+  const missing: string[] = [];
+  const contactEmail = supplied[0]?.email?.trim() || leadProfile?.email || "";
+  const contactPhone = supplied[0]?.phoneNumber?.trim() || leadProfile?.phoneNumber || "";
 
-  // Attempt read-only lookup of Ahmed/Sara seeded profile if none attached
-  if (!profile) {
-    try {
-      const candidatePhone =
-        ctx.passengerName.toLowerCase().includes("sara")
-          ? "whatsapp:+971509876543"
-          : "whatsapp:+971501234567";
-      profile = await withTimeout(
-        getSavedProfileByPhone(candidatePhone),
-        1200,
-        "Profile lookup for booking"
-      );
-    } catch {
-      profile = null;
-    }
-  }
-
-  const nameParts = ctx.passengerName.trim().split(/\s+/);
-  const defaultGiven = profile?.givenName || nameParts[0] || "Ahmed";
-  const defaultFamily =
-    profile?.familyName ||
-    (nameParts.length > 1 ? nameParts.slice(1).join(" ") : "Al Mansoori");
-  const defaultTitle = profile?.title || "mr";
-  const defaultGender = profile?.gender || inferGenderFromTitle(defaultTitle);
-  const defaultDob = profile?.dateOfBirth || "1995-04-12";
-  const defaultEmail = profile?.email || "traveler.sandbox@example.com";
-  const defaultPhone = "+971501234567";
-  const requiresDocs = offer.passenger_identity_documents_required;
-
-  return offer.passengers.map((offerPax, idx) => {
-    const companionNames = ["Sara", "Omar", "Layla", "Kareem", "Nour", "Youssef", "Mona", "Tarek"];
-    const custom = overridePassengers?.[idx];
-    const isPrimary = idx === 0;
-    const title = custom?.title ?? (isPrimary ? defaultTitle : "mr");
-    const gender = custom?.gender ?? (isPrimary ? defaultGender : "m");
-    const rawGiven =
-      custom?.givenName?.trim() ||
-      (isPrimary ? defaultGiven : companionNames[(idx - 1) % companionNames.length]);
-    const givenName = rawGiven.replace(/[^a-zA-Z\s'-]/g, "").trim() || "Ahmed";
-    const familyName =
-      (custom?.familyName?.trim() || defaultFamily).replace(/[^a-zA-Z\s'-]/g, "").trim() || "Mansour";
-    const bornOn = custom?.dateOfBirth || (isPrimary ? defaultDob : "1996-06-15");
-    const email = custom?.email?.trim() || defaultEmail;
-    const rawPhone = custom?.phoneNumber?.trim() || defaultPhone;
-    const phoneNumber = rawPhone.replace(/^whatsapp:/i, "");
-
-    const basePassenger: DuffelCreateOrderPassengers[number] = {
-      id: offerPax.id,
-      title,
-      gender,
-      given_name: givenName,
-      family_name: familyName,
-      born_on: bornOn,
-      email,
-      phone_number: phoneNumber.startsWith("+") ? phoneNumber : `+${phoneNumber}`,
+  const passengers = offer.passengers.map((offerPax, idx) => {
+    const given = supplied[idx];
+    const saved = idx === 0 ? leadProfile : null;
+    const title = given?.title ?? saved?.title;
+    const phone = (given?.phoneNumber?.trim() || contactPhone).replace(/^whatsapp:/i, "");
+    const details = {
+      title: title ?? "",
+      givenName: given?.givenName?.trim() || saved?.givenName || "",
+      familyName: given?.familyName?.trim() || saved?.familyName || "",
+      dateOfBirth: given?.dateOfBirth?.trim() || saved?.dateOfBirth || "",
+      email: given?.email?.trim() || contactEmail,
+      phoneNumber: phone,
+    };
+    const passport = {
+      passportNumber: given?.passportNumber?.trim() || saved?.passportNumber || "",
+      passportExpiry: given?.passportExpiry?.trim() || saved?.passportExpiry || "",
+      nationality: given?.nationality?.trim() || saved?.nationality || "",
     };
 
-    if (requiresDocs) {
-      basePassenger.identity_documents = [
+    const required = offer.passenger_identity_documents_required
+      ? { ...details, ...passport }
+      : details;
+    for (const [field, value] of Object.entries(required)) {
+      if (!value) missing.push(`Passenger ${idx + 1}: ${field}`);
+    }
+
+    const passenger: DuffelCreateOrderPassengers[number] = {
+      id: offerPax.id,
+      title: title ?? "mr",
+      gender: given?.gender ?? saved?.gender ?? (title === "mr" ? "m" : "f"),
+      given_name: details.givenName,
+      family_name: details.familyName,
+      born_on: details.dateOfBirth,
+      email: details.email,
+      phone_number: phone.startsWith("+") ? phone : `+${phone}`,
+    };
+    if (offer.passenger_identity_documents_required) {
+      passenger.identity_documents = [
         {
           type: "passport",
-          unique_identifier:
-            custom?.passportNumber ||
-            profile?.passportNumber ||
-            `A1234567${idx}`,
-          issuing_country_code:
-            custom?.nationality || profile?.nationality || "AE",
-          expires_on:
-            custom?.passportExpiry || profile?.passportExpiry || "2030-08-20",
+          unique_identifier: passport.passportNumber,
+          issuing_country_code: passport.nationality.toUpperCase(),
+          expires_on: passport.passportExpiry,
         },
       ];
     }
-
-    return basePassenger;
+    return passenger;
   });
+
+  return { passengers, missing };
 }
 
+/**
+ * Applies a fresh price to an option for the same flight.
+ */
+function repriceOption(option: RecoveryOption, offer: RankableOffer): RecoveryOption {
+  const old = option.costBreakdown;
+  const offerFare = round2(Number(offer.total_amount));
+  const rawFareDifference = round2(offerFare - old.originalFare);
+  const fareDifference = Math.max(0, rawFareDifference);
+  const totalTrueCost = round2(old.totalTrueCost - old.fareDifference + fareDifference);
+
+  return {
+    ...option,
+    id: offer.id,
+    offerId: offer.id,
+    offerExpiresAt: offer.expires_at,
+    fareTotal: offerFare,
+    currency: offer.total_currency,
+    trueCost: totalTrueCost,
+    costBreakdown: {
+      ...old,
+      offerFare,
+      currency: offer.total_currency,
+      fareDifference,
+      rawFareDifference,
+      totalTrueCost,
+      rankScore: round2(old.rankScore - old.rawFareDifference + rawFareDifference),
+    },
+    fareRules: getFareRules(offer),
+  };
+}
+
+function isSameDeal(a: RecoveryOption, b: RecoveryOption): boolean {
+  return (
+    a.fareTotal === b.fareTotal &&
+    a.currency === b.currency &&
+    JSON.stringify(a.fareRules) === JSON.stringify(b.fareRules)
+  );
+}
+
+function isSameFlight(offer: RankableOffer, option: RecoveryOption): boolean {
+  const segments = offer.slices[0].segments;
+  const first = segments[0];
+  return (
+    getSegmentFlightNumber(first) === normalizeFlightNumber(option.flightNumber) &&
+    first.departing_at === option.departureIso &&
+    segments[segments.length - 1].arriving_at === option.arrivalIso &&
+    segments.length - 1 === option.stops &&
+    normalizeCabinClass(first.passengers[0]?.cabin_class) === option.cabinClass &&
+    getIncludedCheckedBagsCount(offer) >= (option.checkedBagsIncluded ?? 0)
+  );
+}
+
+/**
+ * Saves the options the traveler must choose from next, unless a rebooking already started.
+ */
+async function saveUpdatedOptions(
+  record: StoredDisruptionRecord,
+  options: RecoveryOption[]
+): Promise<void> {
+  const eventId = record.context.disruptionEventId;
+  if (record.source === "supabase") {
+    const { error } = await withTimeout(
+      Promise.resolve(
+        getSupabaseClient()
+          .from("disruption_events")
+          .update({ ranked_options: options, updated_at: new Date().toISOString() })
+          .eq("id", eventId)
+          .eq("recovery_status", "options_presented")
+      ),
+      SUPABASE_WRITE_TIMEOUT_MS,
+      "Supabase updated options"
+    );
+    if (error) throw new Error(`Could not save the updated options: ${error.message}`);
+  }
+  const inMemory = memoryDisruptionStore.get(eventId);
+  if (inMemory) inMemory.options = options;
+}
+
+/**
+ * Moves a row from one status to another only if nobody changed it first.
+ */
+async function switchStatus(
+  table: "disruption_events" | "orders",
+  id: string,
+  from: string,
+  to: string
+): Promise<boolean> {
+  const column = table === "orders" ? "status" : "recovery_status";
+  const { data, error } = await withTimeout(
+    Promise.resolve(
+      getSupabaseClient()
+        .from(table)
+        .update({ [column]: to })
+        .eq("id", id)
+        .eq(column, from)
+        .select("id")
+    ),
+    SUPABASE_WRITE_TIMEOUT_MS,
+    `Supabase ${table} status update`
+  );
+  if (error) throw new Error(`Supabase ${table} status update failed: ${error.message}`);
+  return (data ?? []).length === 1;
+}
+
+async function switchEventStatus(
+  record: StoredDisruptionRecord,
+  from: RecoveryStatus,
+  to: RecoveryStatus
+): Promise<boolean> {
+  const eventId = record.context.disruptionEventId;
+  const inMemory = memoryDisruptionStore.get(eventId);
+  if (record.source === "supabase") {
+    if (!(await switchStatus("disruption_events", eventId, from, to))) return false;
+  } else if (inMemory?.recoveryStatus !== from) {
+    return false;
+  }
+  if (inMemory) inMemory.recoveryStatus = to;
+  return true;
+}
+
+/**
+ * Reserves the disruption event and the original order before ordering, so two clicks or
+ * two events for the same booking cannot both buy a ticket. Returns false if already taken.
+ */
+async function claimRebooking(
+  record: StoredDisruptionRecord,
+  order: BookedOrder | null
+): Promise<boolean> {
+  if (!(await switchEventStatus(record, "options_presented", "rebooked"))) return false;
+  if (!order || (await switchStatus("orders", order.id, order.status, "rebooked"))) return true;
+  await switchEventStatus(record, "rebooked", "options_presented");
+  return false;
+}
+
+async function releaseRebooking(
+  record: StoredDisruptionRecord,
+  order: BookedOrder | null
+): Promise<void> {
+  if (order) await switchStatus("orders", order.id, "rebooked", order.status);
+  await switchEventStatus(record, "rebooked", "options_presented");
+}
+
+/**
+ * After a timeout, checks whether Duffel created the order anyway.
+ */
+async function findOrderForEvent(disruptionEventId: string) {
+  try {
+    const { data } = await withTimeout(
+      getDuffelClient().orders.list({ limit: 50 }),
+      DUFFEL_SEARCH_TIMEOUT_MS,
+      "Duffel orders.list"
+    );
+    return (
+      data.find((order) => order.metadata?.disruption_event_id === disruptionEventId) ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Books the option the traveler confirmed, at the price they saw. If the price, fare rules
+ * or flight changed, nothing is booked and the updated options need a new confirmation.
+ */
 export async function confirmDisruptionRebooking(
   input: ConfirmRebookingInput
 ): Promise<ConfirmRebookingResult> {
@@ -1763,39 +2019,64 @@ export async function confirmDisruptionRebooking(
   const logs: string[] = [];
   const rebookingId = `rebk_${crypto.randomUUID().slice(0, 12)}`;
 
-  const eventRecord = await fetchDisruptionEventById(input.disruptionEventId);
-  if (!eventRecord) {
+  const record = await fetchDisruptionEventById(input.disruptionEventId);
+  const ctx = record?.context;
+  const selected = record?.options.find((o) => o.offerId === input.offerId);
+  let expiredRefreshed = false;
+
+  const buildResult = (
+    code: ConfirmRebookingResult["code"],
+    message: string,
+    extra: Partial<ConfirmRebookingResult> = {}
+  ): ConfirmRebookingResult => {
+    const success = code === "REBOOKED" || code === "REBOOKED_AFTER_REFRESH";
+    logStep(logs, startMs, `${success ? "✅" : "⚠️"} ${message}`);
     return {
-      success: false,
-      code: "DISRUPTION_NOT_FOUND",
+      success,
+      code,
       rebookingId,
       disruptionEventId: input.disruptionEventId,
       duffelOrderId: null,
       newPnr: null,
-      airline: null,
-      flightNumber: null,
-      originIata: null,
-      destinationIata: null,
+      airline: selected?.airline ?? null,
+      flightNumber: selected?.flightNumber ?? null,
+      originIata: ctx?.originIata ?? null,
+      destinationIata: ctx?.destinationIata ?? null,
       departureIso: null,
       arrivalIso: null,
-      passengerCount: 1,
+      passengerCount: ctx?.passengerCount ?? 1,
       totalPaid: null,
       currency: null,
-      expiredRefreshed: false,
+      expiredRefreshed,
       originalOfferId: input.offerId,
       executedOfferId: null,
-      message: `Disruption event '${input.disruptionEventId}' was not found.`,
+      message,
       supabasePersisted: false,
       supabaseWarning: null,
       latencyMs: Date.now() - startMs,
-      logs: [`[0ms] ❌ Disruption event ${input.disruptionEventId} not found.`],
+      logs,
+      ...extra,
     };
-  }
+  };
 
-  const ctx = eventRecord.context;
-  const selectedOpt = eventRecord.options.find(
-    (o) => o.offerId === input.offerId || o.id === input.offerId
-  );
+  if (!record || !ctx) {
+    return buildResult(
+      "DISRUPTION_NOT_FOUND",
+      `Disruption event '${input.disruptionEventId}' was not found.`
+    );
+  }
+  if (record.recoveryStatus !== "options_presented") {
+    return buildResult(
+      "ALREADY_REBOOKED",
+      `This disruption is no longer open for rebooking (status: ${record.recoveryStatus}).`
+    );
+  }
+  if (!selected) {
+    return buildResult(
+      "OFFER_NOT_PRESENTED",
+      "This offer is not one of the options shown to the traveler."
+    );
+  }
 
   logStep(
     logs,
@@ -1803,260 +2084,204 @@ export async function confirmDisruptionRebooking(
     `🎟️ 1-Tap Rebooking requested for ${ctx.disruptionEventId} | Offer=${input.offerId} | Group Size=${ctx.passengerCount}.`
   );
 
+  let originalOrder: BookedOrder | null = null;
+  if (ctx.orderId) {
+    try {
+      originalOrder = await withTimeout(
+        getBookedOrderById(ctx.orderId),
+        SUPABASE_WRITE_TIMEOUT_MS,
+        "Supabase order lookup"
+      );
+    } catch (err) {
+      return buildResult(
+        "BOOKING_CHECK_FAILED",
+        `Could not check the original booking, so nothing was booked: ${formatDuffelError(err)}`
+      );
+    }
+  }
+  if (originalOrder?.status === "rebooked" || originalOrder?.status === "cancelled") {
+    return buildResult(
+      "ALREADY_REBOOKED",
+      `The original booking is already ${originalOrder.status}.`
+    );
+  }
+
+  if (originalOrder) {
+    ctx.checkedBags = Math.max(ctx.checkedBags, getBookedBags(originalOrder));
+  }
+
+  const saveAudit = (
+    status: "confirmed" | "expired_refreshed" | "expired_failed" | "failed",
+    extra: Partial<Parameters<typeof persistRebookingAuditToSupabase>[0]> = {}
+  ) =>
+    persistRebookingAuditToSupabase({
+      rebookingId,
+      disruptionEventId: ctx.disruptionEventId,
+      selectedOfferId: input.offerId,
+      replacementOfferId: null,
+      duffelOrderId: null,
+      newPnr: null,
+      airlineName: selected.airline,
+      flightNumber: selected.flightNumber,
+      originIata: ctx.originIata,
+      destinationIata: ctx.destinationIata,
+      passengerCount: ctx.passengerCount,
+      passengers: [],
+      totalPaid: null,
+      currency: null,
+      trueCost: selected.trueCost,
+      categoryLabel: selected.category,
+      status,
+      errorMessage: null,
+      latencyMs: Date.now() - startMs,
+      ...extra,
+    });
+
+  // Step 1: Read the live offer, or find the same flight again if it expired
   const duffel = getDuffelClient();
   let activeOffer: RankableOffer | null = null;
-  let expiredRefreshed = false;
-
-  // Step 1: Validate offer or detect expiration
   try {
-    if (input.simulateExpiredOffer) {
-      throw new Error("Simulated Duffel offer expired (410 Gone)");
+    if (!input.simulateExpiredOffer) {
+      const { data } = await withTimeout(
+        duffel.offers.get(input.offerId),
+        DUFFEL_OFFER_GET_TIMEOUT_MS,
+        "Duffel offers.get"
+      );
+      if (data.passengers.length !== ctx.passengerCount) {
+        return buildResult(
+          "PASSENGER_COUNT_MISMATCH",
+          `Group integrity check failed: offer has ${data.passengers.length} passenger(s), expected ${ctx.passengerCount}.`
+        );
+      }
+      if (!isOfferExpired(data)) activeOffer = data;
     }
-
-    const offerRes = await withTimeout(
-      duffel.offers.get(input.offerId),
-      DUFFEL_OFFER_GET_TIMEOUT_MS,
-      "Duffel offers.get"
-    );
-    const fetchedOffer = offerRes.data;
-    const expiresMs = Date.parse(fetchedOffer.expires_at);
-    const createdMs = Date.parse(fetchedOffer.created_at);
-    if (
-      Number.isFinite(expiresMs) &&
-      Number.isFinite(createdMs) &&
-      expiresMs <= createdMs
-    ) {
-      throw new Error(`Offer ${input.offerId} expired at ${fetchedOffer.expires_at}`);
-    }
-    if (fetchedOffer.passengers.length !== ctx.passengerCount) {
-      return {
-        success: false,
-        code: "PASSENGER_COUNT_MISMATCH",
-        rebookingId,
-        disruptionEventId: ctx.disruptionEventId,
-        duffelOrderId: null,
-        newPnr: null,
-        airline: null,
-        flightNumber: null,
-        originIata: ctx.originIata,
-        destinationIata: ctx.destinationIata,
-        departureIso: null,
-        arrivalIso: null,
-        passengerCount: ctx.passengerCount,
-        totalPaid: null,
-        currency: null,
-        expiredRefreshed: false,
-        originalOfferId: input.offerId,
-        executedOfferId: null,
-        message: `Group integrity check failed: offer has ${fetchedOffer.passengers.length} passenger(s), expected ${ctx.passengerCount}.`,
-        supabasePersisted: false,
-        supabaseWarning: null,
-        latencyMs: Date.now() - startMs,
-        logs,
-      };
-    }
-
-    activeOffer = fetchedOffer;
-    logStep(
-      logs,
-      startMs,
-      `✅ Verified live Duffel offer ${activeOffer.id} (${activeOffer.total_amount} ${activeOffer.total_currency}, ${activeOffer.passengers.length} pax).`
-    );
   } catch (err) {
-    if (!isOfferExpiredError(err) && !input.simulateExpiredOffer) {
+    if (!isOfferExpiredError(err)) {
       const errMsg = formatDuffelError(err);
-      logStep(logs, startMs, `❌ Duffel offer verification failed: ${errMsg}`);
-      const audit = await persistRebookingAuditToSupabase({
-        rebookingId,
-        disruptionEventId: ctx.disruptionEventId,
-        selectedOfferId: input.offerId,
-        replacementOfferId: null,
-        duffelOrderId: null,
-        newPnr: null,
-        airlineName: selectedOpt?.airline ?? null,
-        flightNumber: selectedOpt?.flightNumber ?? null,
-        originIata: ctx.originIata,
-        destinationIata: ctx.destinationIata,
-        passengerCount: ctx.passengerCount,
-        passengers: [],
-        totalPaid: null,
-        currency: null,
-        trueCost: selectedOpt?.trueCost ?? null,
-        categoryLabel: selectedOpt?.category ?? null,
-        status: "failed",
-        errorMessage: errMsg,
-        latencyMs: Date.now() - startMs,
-      });
-      return {
-        success: false,
-        code: "DUFFEL_ORDER_FAILED",
-        rebookingId,
-        disruptionEventId: ctx.disruptionEventId,
-        duffelOrderId: null,
-        newPnr: null,
-        airline: selectedOpt?.airline ?? null,
-        flightNumber: selectedOpt?.flightNumber ?? null,
-        originIata: ctx.originIata,
-        destinationIata: ctx.destinationIata,
-        departureIso: null,
-        arrivalIso: null,
-        passengerCount: ctx.passengerCount,
-        totalPaid: null,
-        currency: null,
-        expiredRefreshed: false,
-        originalOfferId: input.offerId,
-        executedOfferId: null,
-        message: `Could not verify offer: ${errMsg}`,
+      const audit = await saveAudit("failed", { errorMessage: errMsg });
+      return buildResult("DUFFEL_ORDER_FAILED", `Could not verify offer: ${errMsg}`, {
         supabasePersisted: audit.persisted,
         supabaseWarning: audit.warning,
-        latencyMs: Date.now() - startMs,
-        logs,
-      };
+      });
     }
+  }
 
-    // FR-4.4: Offer expired -> Auto re-query closest live match with exact passengerCount
-    logStep(
-      logs,
-      startMs,
-      `⏳ Offer ${input.offerId} expired! Auto-refreshing live Duffel inventory for ${ctx.originIata} ➔ ${ctx.destinationIata} (${ctx.passengerCount} pax)...`
-    );
-
+  if (!activeOffer) {
+    // FR-4.4: Offer expired -> re-query, but never switch flight or price without approval
+    logStep(logs, startMs, `⏳ Offer ${input.offerId} expired. Searching live Duffel inventory again...`);
+    let offers: RankableOffer[];
     try {
-      const refreshedSearch = await searchDuffelReplacementOffers(
+      const search = await searchDuffelReplacementOffers(
         ctx.originIata,
         ctx.destinationIata,
         ctx.departureDate,
         ctx.passengerCount,
         ctx.cabinClass
       );
-      const freshRefreshed = refreshedSearch.offers.filter((o) =>
-        isFreshDuffelOffer(o, ctx.passengerCount)
+      offers = search.offers.filter((o) => isFreshDuffelOffer(o, ctx.passengerCount));
+    } catch (err) {
+      return buildResult(
+        "OFFER_EXPIRED_NO_REPLACEMENT",
+        `Offer expired and refresh failed: ${formatDuffelError(err)}`
       );
-      const windowRefreshed = freshRefreshed.filter((o) =>
-        isOfferWithinRecoveryWindow(o, ctx.departureDate)
+    }
+
+    const sameFlight = offers
+      .filter((o) => isSameFlight(o, selected))
+      .sort((a, b) => Number(a.total_amount) - Number(b.total_amount));
+    activeOffer =
+      sameFlight.find((o) => isSameDeal(repriceOption(selected, o), selected)) ??
+      sameFlight[0] ??
+      null;
+
+    if (!activeOffer) {
+      const updatedOptions = scoreAndSelectTop3Offers(
+        offers.filter((o) => !isDisruptedFlight(o, ctx)),
+        ctx
       );
-      const validRefreshed =
-        windowRefreshed.length > 0 ? windowRefreshed : freshRefreshed;
-
-      // Prefer same airline/flight number, else lowest total_amount
-      const preferredMatch = selectedOpt
-        ? validRefreshed.find((o) => {
-          const seg = o.slices[0].segments[0];
-          const fNum = `${seg.marketing_carrier.iata_code ?? o.owner.iata_code} ${seg.marketing_carrier_flight_number}`;
-          return (
-            fNum === selectedOpt.flightNumber ||
-            o.owner.iata_code === selectedOpt.airlineIata
-          );
-        })
-        : undefined;
-
-      const sortedByPrice = [...validRefreshed].sort(
-        (a, b) => Number(a.total_amount) - Number(b.total_amount)
-      );
-      activeOffer = preferredMatch ?? sortedByPrice[0] ?? null;
-
-      if (!activeOffer) {
-        const msg =
-          "The selected Duffel offer expired and no live replacement flight was found.";
-        logStep(logs, startMs, `❌ ${msg}`);
-        const audit = await persistRebookingAuditToSupabase({
-          rebookingId,
-          disruptionEventId: ctx.disruptionEventId,
-          selectedOfferId: input.offerId,
-          replacementOfferId: null,
-          duffelOrderId: null,
-          newPnr: null,
-          airlineName: selectedOpt?.airline ?? null,
-          flightNumber: selectedOpt?.flightNumber ?? null,
-          originIata: ctx.originIata,
-          destinationIata: ctx.destinationIata,
-          passengerCount: ctx.passengerCount,
-          passengers: [],
-          totalPaid: null,
-          currency: null,
-          trueCost: selectedOpt?.trueCost ?? null,
-          categoryLabel: selectedOpt?.category ?? null,
-          status: "expired_failed",
-          errorMessage: msg,
-          latencyMs: Date.now() - startMs,
-        });
-        return {
-          success: false,
-          code: "OFFER_EXPIRED_NO_REPLACEMENT",
-          rebookingId,
-          disruptionEventId: ctx.disruptionEventId,
-          duffelOrderId: null,
-          newPnr: null,
-          airline: selectedOpt?.airline ?? null,
-          flightNumber: selectedOpt?.flightNumber ?? null,
-          originIata: ctx.originIata,
-          destinationIata: ctx.destinationIata,
-          departureIso: null,
-          arrivalIso: null,
-          passengerCount: ctx.passengerCount,
-          totalPaid: null,
-          currency: null,
-          expiredRefreshed: false,
-          originalOfferId: input.offerId,
-          executedOfferId: null,
-          message: msg,
+      if (updatedOptions.length === 0) {
+        const msg = "The selected offer expired and no live replacement flight was found.";
+        const audit = await saveAudit("expired_failed", { errorMessage: msg });
+        return buildResult("OFFER_EXPIRED_NO_REPLACEMENT", msg, {
           supabasePersisted: audit.persisted,
           supabaseWarning: audit.warning,
-          latencyMs: Date.now() - startMs,
-          logs,
-        };
+        });
       }
-
-      expiredRefreshed = true;
-      logStep(
-        logs,
-        startMs,
-        `🔄 Auto-refreshed with live offer ${activeOffer.id} (${activeOffer.owner.name}, ${activeOffer.total_amount} ${activeOffer.total_currency}).`
+      await saveUpdatedOptions(record, updatedOptions);
+      return buildResult(
+        "CONFIRMATION_REQUIRED",
+        `${selected.airline} ${selected.flightNumber} is no longer available. Nothing was booked; please choose one of the updated options.`,
+        { updatedOptions }
       );
-    } catch (refreshErr) {
-      const msg = formatDuffelError(refreshErr);
-      logStep(logs, startMs, `❌ Auto-refresh search failed: ${msg}`);
-      return {
-        success: false,
-        code: "OFFER_EXPIRED_NO_REPLACEMENT",
-        rebookingId,
-        disruptionEventId: ctx.disruptionEventId,
-        duffelOrderId: null,
-        newPnr: null,
-        airline: selectedOpt?.airline ?? null,
-        flightNumber: selectedOpt?.flightNumber ?? null,
-        originIata: ctx.originIata,
-        destinationIata: ctx.destinationIata,
-        departureIso: null,
-        arrivalIso: null,
-        passengerCount: ctx.passengerCount,
-        totalPaid: null,
-        currency: null,
-        expiredRefreshed: false,
-        originalOfferId: input.offerId,
-        executedOfferId: null,
-        message: `Offer expired and refresh failed: ${msg}`,
-        supabasePersisted: false,
-        supabaseWarning: null,
-        latencyMs: Date.now() - startMs,
-        logs,
-      };
     }
+
+    // Duffel's search price can differ from the live price, so read the offer again
+    try {
+      const { data } = await withTimeout(
+        duffel.offers.get(activeOffer.id),
+        DUFFEL_OFFER_GET_TIMEOUT_MS,
+        "Duffel offers.get"
+      );
+      activeOffer = data;
+    } catch (err) {
+      return buildResult(
+        "OFFER_EXPIRED_NO_REPLACEMENT",
+        `Offer expired and refresh failed: ${formatDuffelError(err)}`
+      );
+    }
+    expiredRefreshed = true;
   }
 
-  // Step 2: Create live Duffel Sandbox Order with exact passenger count
-  const duffelPassengers = await buildDuffelPassengersForOffer(
+  const current = repriceOption(selected, activeOffer);
+  if (!isSameDeal(current, selected)) {
+    await saveUpdatedOptions(
+      record,
+      record.options.map((o) => (o === selected ? current : o))
+    );
+    const change =
+      current.fareTotal === selected.fareTotal && current.currency === selected.currency
+        ? "The fare rules changed"
+        : `The price changed from ${selected.fareTotal} ${selected.currency} to ${current.fareTotal} ${current.currency}`;
+    return buildResult(
+      "CONFIRMATION_REQUIRED",
+      `${change} for ${selected.airline} ${selected.flightNumber}. Nothing was booked; please confirm again to accept.`,
+      { updatedOptions: [current] }
+    );
+  }
+
+  // Step 2: Collect real passenger details
+  const { passengers, missing } = buildDuffelPassengers(
     activeOffer,
-    ctx,
+    originalOrder?.passenger ?? ctx.savedProfile,
     input.passengers
   );
+  if (missing.length > 0) {
+    return buildResult(
+      "PASSENGER_DETAILS_REQUIRED",
+      `Nothing was booked. Missing details: ${missing.join(", ")}.`,
+      { missingPassengerFields: missing }
+    );
+  }
 
+  // Step 3: Reserve this rebooking, then create exactly one Duffel order
   try {
-    const orderResponse = await withTimeout(
+    if (!(await claimRebooking(record, originalOrder))) {
+      return buildResult("ALREADY_REBOOKED", "This booking is already being rebooked.");
+    }
+  } catch (err) {
+    return buildResult(
+      "BOOKING_CHECK_FAILED",
+      `Could not reserve this rebooking, so nothing was booked: ${formatDuffelError(err)}`
+    );
+  }
+
+  let order: Awaited<ReturnType<typeof findOrderForEvent>>;
+  try {
+    const response = await withTimeout(
       duffel.orders.create({
         type: "instant",
         selected_offers: [activeOffer.id],
-        passengers: duffelPassengers,
+        passengers,
         payments: [
           {
             type: "balance",
@@ -2073,133 +2298,127 @@ export async function confirmDisruptionRebooking(
       DUFFEL_ORDER_CREATE_TIMEOUT_MS,
       "Duffel orders.create"
     );
+    order = response.data;
+  } catch (err) {
+    const errMsg = formatDuffelError(err);
+    const { status } = getDuffelErrorInfo(err);
+    const wasRejected = status !== null && status < 500;
+    order = wasRejected ? null : await findOrderForEvent(ctx.disruptionEventId);
 
-    const order = orderResponse.data;
-    const firstSlice = order.slices[0];
-    const firstSeg = firstSlice?.segments[0];
-    const lastSeg = firstSlice?.segments[firstSlice.segments.length - 1];
-    const flightNumber = firstSeg
-      ? `${firstSeg.marketing_carrier.iata_code ?? order.owner.iata_code} ${firstSeg.marketing_carrier_flight_number}`.trim()
-      : selectedOpt?.flightNumber ?? "N/A";
-    const totalPaid = round2(Number(order.total_amount));
-
-    logStep(
-      logs,
-      startMs,
-      `🎫 Issued Duffel Sandbox Order ${order.id} | PNR=${order.booking_reference} | ${order.passengers.length} pax | ${totalPaid} ${order.total_currency}.`
-    );
-
-    const audit = await persistRebookingAuditToSupabase({
-      rebookingId,
-      disruptionEventId: ctx.disruptionEventId,
-      selectedOfferId: input.offerId,
-      replacementOfferId: expiredRefreshed ? activeOffer.id : null,
-      duffelOrderId: order.id,
-      newPnr: order.booking_reference,
-      airlineName: order.owner.name,
-      flightNumber,
-      originIata: firstSeg?.origin.iata_code ?? ctx.originIata,
-      destinationIata: lastSeg?.destination.iata_code ?? ctx.destinationIata,
-      passengerCount: order.passengers.length,
-      passengers: duffelPassengers,
-      totalPaid,
-      currency: order.total_currency,
-      trueCost: selectedOpt?.trueCost ?? null,
-      categoryLabel: selectedOpt?.category ?? null,
-      status: expiredRefreshed ? "expired_refreshed" : "confirmed",
-      errorMessage: null,
-      latencyMs: Date.now() - startMs,
-    });
-
-    if (audit.persisted) {
-      logStep(
-        logs,
-        startMs,
-        `🗄️ Audit trail persisted to Supabase disruption_rebookings (${rebookingId}).`
-      );
-    } else if (audit.warning) {
-      logStep(logs, startMs, `⚠️ ${audit.warning}`);
+    if (!order) {
+      const audit = await saveAudit("failed", {
+        replacementOfferId: expiredRefreshed ? activeOffer.id : null,
+        passengers,
+        currency: activeOffer.total_currency,
+        errorMessage: errMsg,
+      });
+      const auditInfo = {
+        executedOfferId: activeOffer.id,
+        supabasePersisted: audit.persisted,
+        supabaseWarning: audit.warning,
+      };
+      try {
+        if (wasRejected) await releaseRebooking(record, originalOrder);
+        else await switchEventStatus(record, "rebooked", "escalation_required");
+      } catch (releaseErr) {
+        logStep(logs, startMs, `⚠️ ${formatDuffelError(releaseErr)}`);
+      }
+      return wasRejected
+        ? buildResult("DUFFEL_ORDER_FAILED", `Duffel rejected the order: ${errMsg}`, auditInfo)
+        : buildResult(
+            "ORDER_STATUS_UNKNOWN",
+            `Duffel did not confirm whether the ticket was issued (${errMsg}). Further attempts are blocked until a person checks Duffel for ${ctx.disruptionEventId}.`,
+            auditInfo
+          );
     }
+  }
 
-    return {
-      success: true,
-      code: expiredRefreshed ? "REBOOKED_AFTER_REFRESH" : "REBOOKED",
-      rebookingId,
-      disruptionEventId: ctx.disruptionEventId,
+  // Step 4: Record the new booking
+  const segments = order.slices[0]?.segments ?? [];
+  const firstSeg = segments[0];
+  const lastSeg = segments[segments.length - 1];
+  const totalPaid = round2(Number(order.total_amount));
+  logStep(
+    logs,
+    startMs,
+    `🎫 Issued Duffel Sandbox Order ${order.id} | PNR=${order.booking_reference} | ${order.passengers.length} pax | ${totalPaid} ${order.total_currency}.`
+  );
+
+  const audit = await saveAudit(expiredRefreshed ? "expired_refreshed" : "confirmed", {
+    replacementOfferId: expiredRefreshed ? activeOffer.id : null,
+    duffelOrderId: order.id,
+    newPnr: order.booking_reference,
+    passengers,
+    totalPaid,
+    currency: order.total_currency,
+  });
+  if (audit.warning) logStep(logs, startMs, `⚠️ ${audit.warning}`);
+
+  let orderWarning: string | null = null;
+  if (originalOrder) {
+    try {
+      await saveBookedOrder({
+        id: `ord_local_${crypto.randomUUID()}`,
+        duffelOrderId: order.id,
+        bookingReferencePNR: order.booking_reference,
+        phoneNumber: originalOrder.phoneNumber,
+        passenger: originalOrder.passenger,
+        flight: toRankedFlight(current, totalPaid),
+        totalPaid,
+        currency: order.total_currency,
+        status: "confirmed",
+        createdAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      orderWarning = `Ticket issued, but the new booking was not saved to orders: ${formatDuffelError(err)}`;
+      logStep(logs, startMs, `⚠️ ${orderWarning}`);
+    }
+  }
+
+  return buildResult(
+    expiredRefreshed ? "REBOOKED_AFTER_REFRESH" : "REBOOKED",
+    `Confirmed PNR ${order.booking_reference} on ${selected.airline} (${selected.flightNumber}) for ${order.passengers.length} passenger(s).`,
+    {
       duffelOrderId: order.id,
       newPnr: order.booking_reference,
-      airline: order.owner.name,
-      flightNumber,
-      originIata: firstSeg?.origin.iata_code ?? ctx.originIata,
-      destinationIata: lastSeg?.destination.iata_code ?? ctx.destinationIata,
       departureIso: firstSeg?.departing_at ?? null,
       arrivalIso: lastSeg?.arriving_at ?? null,
       passengerCount: order.passengers.length,
       totalPaid,
       currency: order.total_currency,
-      expiredRefreshed,
-      originalOfferId: input.offerId,
       executedOfferId: activeOffer.id,
-      message: expiredRefreshed
-        ? `Original offer expired — automatically refreshed and confirmed PNR ${order.booking_reference} on ${order.owner.name} (${flightNumber}) for ${order.passengers.length} passenger(s).`
-        : `Confirmed PNR ${order.booking_reference} on ${order.owner.name} (${flightNumber}) for ${order.passengers.length} passenger(s).`,
       supabasePersisted: audit.persisted,
-      supabaseWarning: audit.warning,
-      latencyMs: Date.now() - startMs,
-      logs,
-    };
-  } catch (err) {
-    const errMsg = formatDuffelError(err);
-    logStep(logs, startMs, `❌ Duffel order creation failed: ${errMsg}`);
+      supabaseWarning: audit.warning ?? orderWarning,
+    }
+  );
+}
 
-    const audit = await persistRebookingAuditToSupabase({
-      rebookingId,
-      disruptionEventId: ctx.disruptionEventId,
-      selectedOfferId: input.offerId,
-      replacementOfferId: expiredRefreshed ? activeOffer.id : null,
-      duffelOrderId: null,
-      newPnr: null,
-      airlineName: activeOffer.owner.name,
-      flightNumber: selectedOpt?.flightNumber ?? null,
-      originIata: ctx.originIata,
-      destinationIata: ctx.destinationIata,
-      passengerCount: ctx.passengerCount,
-      passengers: duffelPassengers,
-      totalPaid: null,
-      currency: activeOffer.total_currency,
-      trueCost: selectedOpt?.trueCost ?? null,
-      categoryLabel: selectedOpt?.category ?? null,
-      status: "failed",
-      errorMessage: errMsg,
-      latencyMs: Date.now() - startMs,
-    });
-
-    return {
-      success: false,
-      code: "DUFFEL_ORDER_FAILED",
-      rebookingId,
-      disruptionEventId: ctx.disruptionEventId,
-      duffelOrderId: null,
-      newPnr: null,
-      airline: activeOffer.owner.name,
-      flightNumber: selectedOpt?.flightNumber ?? null,
-      originIata: ctx.originIata,
-      destinationIata: ctx.destinationIata,
-      departureIso: null,
-      arrivalIso: null,
-      passengerCount: ctx.passengerCount,
-      totalPaid: null,
-      currency: activeOffer.total_currency,
-      expiredRefreshed,
-      originalOfferId: input.offerId,
-      executedOfferId: activeOffer.id,
-      message: `Duffel order creation failed gracefully: ${errMsg}`,
-      supabasePersisted: audit.persisted,
-      supabaseWarning: audit.warning,
-      latencyMs: Date.now() - startMs,
-      logs,
-    };
-  }
+function toRankedFlight(option: RecoveryOption, totalPaid: number): RankedFlight {
+  return {
+    rank: 1,
+    offerId: option.offerId,
+    offerExpiresAt: option.offerExpiresAt,
+    airlineName: option.airline,
+    airlineIata: option.airlineIata,
+    flightNumber: normalizeFlightNumber(option.flightNumber),
+    originIata: option.originIata,
+    destinationIata: option.destinationIata,
+    departureTime: option.departureIso,
+    arrivalTime: option.arrivalIso,
+    durationMinutes: option.durationMinutes,
+    stops: option.stops,
+    checkedBagsIncluded: option.checkedBagsIncluded ?? 0,
+    fareRules: option.fareRules,
+    trueCost: {
+      currency: option.currency,
+      baseFare: totalPaid,
+      mandatoryBagFee: 0,
+      layoverPenaltyScore: 0,
+      conciergeFee: 0,
+      totalTrueCost: totalPaid,
+    },
+    rankScore: totalPaid,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -2287,6 +2506,17 @@ async function handleTriggerDisruption(
 app.post("/api/trigger-disruption", handleTriggerDisruption);
 app.post("/webhook/disruption", handleTriggerDisruption);
 
+const CONFIRM_HTTP_STATUS: Partial<Record<ConfirmRebookingResult["code"], number>> = {
+  DISRUPTION_NOT_FOUND: 404,
+  OFFER_NOT_PRESENTED: 400,
+  PASSENGER_DETAILS_REQUIRED: 422,
+  OFFER_EXPIRED_NO_REPLACEMENT: 409,
+  CONFIRMATION_REQUIRED: 409,
+  ALREADY_REBOOKED: 409,
+  BOOKING_CHECK_FAILED: 503,
+  ORDER_STATUS_UNKNOWN: 502,
+};
+
 app.post(
   "/api/confirm-rebooking",
   async (req: Request, res: Response, next: NextFunction) => {
@@ -2308,16 +2538,7 @@ app.post(
         passengers: body.passengers,
       });
 
-      if (!result.success && result.code === "DISRUPTION_NOT_FOUND") {
-        res.status(404).json(result);
-        return;
-      }
-      if (!result.success && result.code === "OFFER_EXPIRED_NO_REPLACEMENT") {
-        res.status(409).json(result);
-        return;
-      }
-
-      res.json(result);
+      res.status(CONFIRM_HTTP_STATUS[result.code] ?? 200).json(result);
     } catch (err) {
       next(err);
     }

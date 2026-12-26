@@ -347,7 +347,16 @@
             <div class="ai-reasoning"><strong>True-Cost Reasoning:</strong> ${escapeHtml(data.aiReasoningSummary)}</div>
           </div>`;
 
-        optionsContainer.innerHTML = (data.options || []).map(opt => `
+        renderOptions(data.options || []);
+        loadAudit();
+      } catch (err) {
+        terminal.innerHTML = `<div class="log-line">❌ Error: ${escapeHtml(err.message)}</div>`;
+        optionsContainer.innerHTML = '';
+      }
+    }
+
+    function renderOptions(options) {
+      document.getElementById('options-container').innerHTML = options.map(opt => `
           <div class="card">
             <div class="card-top">
               <div>
@@ -370,7 +379,8 @@
               ΔFare: $${escapeHtml(opt.costBreakdown.fareDifference)} +
               Delay (${escapeHtml(opt.costBreakdown.arrivalDelayHours)}h × $50): $${escapeHtml(opt.costBreakdown.arrivalDelayCost)} +
               Stops (${escapeHtml(opt.costBreakdown.extraStops)} × $75): $${escapeHtml(opt.costBreakdown.extraStopsCost)} +
-              Cabin Penalty: $${escapeHtml(opt.costBreakdown.cabinDowngradePenalty)}
+              Cabin Penalty: $${escapeHtml(opt.costBreakdown.cabinDowngradePenalty)} +
+              Missing Bags: $${escapeHtml(opt.costBreakdown.missingBagCost ?? 0)}
               = <strong>$${escapeHtml(opt.trueCost)}</strong> | ${escapeHtml(opt.fareRules.changePenaltySummary)}
             </div>
             <div class="rationale">${escapeHtml(opt.aiRationale)}</div>
@@ -384,12 +394,24 @@
             </div>
           </div>
         `).join('');
+    }
 
-        loadAudit();
-      } catch (err) {
-        terminal.innerHTML = `<div class="log-line">❌ Error: ${escapeHtml(err.message)}</div>`;
-        optionsContainer.innerHTML = '';
-      }
+    // Test travelers for the Duffel Sandbox. Agent 3 itself never invents passenger details.
+    function sandboxPassengers() {
+      const [givenName, ...rest] = document.getElementById('passengerName').value.trim().split(/\s+/);
+      const familyName = rest.join(' ') || 'Sandbox';
+      const count = Number(document.getElementById('passengerCount').value) || 1;
+      return Array.from({ length: count }, (_, i) => ({
+        title: 'mr',
+        givenName: i === 0 ? givenName : `Companion ${'ABCDEFGH'[i - 1]}`,
+        familyName,
+        dateOfBirth: '1990-01-01',
+        email: 'traveler.sandbox@example.com',
+        phoneNumber: '+971501234567',
+        passportNumber: `A1234567${i}`,
+        passportExpiry: '2030-08-20',
+        nationality: 'AE'
+      }));
     }
 
     async function confirmRebooking(offerId, simulateExpiredOffer, btnEl) {
@@ -407,7 +429,8 @@
           body: JSON.stringify({
             disruptionEventId: currentDisruptionEventId,
             offerId,
-            simulateExpiredOffer
+            simulateExpiredOffer,
+            passengers: sandboxPassengers()
           })
         });
         const data = await res.json();
@@ -433,6 +456,7 @@
             <div class="rebook-banner error">
               <strong>⚠️ Rebooking Not Completed (${escapeHtml(data.code)}):</strong> ${escapeHtml(data.message)}
             </div>`;
+          if (data.updatedOptions) renderOptions(data.updatedOptions);
         }
         loadAudit();
       } catch (err) {

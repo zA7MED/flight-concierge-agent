@@ -71,12 +71,12 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 #### 4.4 Proactive Disruption Recovery (Agent 3)
 * **FR-4.1 (Disruption Monitoring & Thresholds):** The agent must monitor active bookings in real time. Minor delays (**< 120 minutes**) trigger silent monitoring and Supabase status logging only (no Duffel search calls or passenger alerts). Major disruptions (**≥ 120 minutes delay**, **cancellation**, or **missed connection**) immediately trigger the automated recovery pipeline.
 * **FR-4.2 (True-Cost Recovery Scoring & Top-3 Ranking):** Replacement options fetched from Duffel must be scored using a passenger-impact True-Cost model before Gemini AI generates personalized reasoning and alerts:
-  $$\text{True-Cost} = \Delta \text{Fare} + (\text{Arrival Delay Hours} \times \$50) + (\text{Extra Stops} \times \$75) + \text{Cabin Downgrade Penalty}$$
+  $$\text{True-Cost} = \Delta \text{Fare} + (\text{Arrival Delay Hours} \times \$50) + (\text{Extra Stops} \times \$75) + \text{Cabin Downgrade Penalty} + (\text{Missing Checked Bags} \times \$35 \text{ per traveler})$$
   The agent must present the top 3 categorized alternatives: **Fastest Arrival**, **Best Value (Lowest True-Cost)**, and **Most Convenient** (direct / matching airline & cabin).
 * **FR-4.3 (1-Tap Rebooking & Group Integrity):** Upon explicit passenger confirmation, the agent must execute rebooking via Duffel, issue a new PNR, log the full audit trail in Supabase, and enforce exact passenger count matching from the original PNR so groups/families are never split.
 * **FR-4.4 (Edge Cases & Graceful Fallbacks):**
   * **Zero Alternatives:** If no valid flights exist within 24 hours, provide refund/voucher guidance and flag the booking for human escalation.
-  * **Expired Offer:** If a Duffel `offer_id` expires before confirmation, automatically re-query for the closest match or notify the passenger gracefully without crashing.
+  * **Expired Offer:** If a Duffel `offer_id` expires before confirmation, automatically re-query for the same flight. If the price, fare rules, or flight changed, nothing is booked until the passenger confirms the updated option.
   * **API Timeouts:** Handle Duffel or Gemini timeouts gracefully with fallback logging.
 ---
 
