@@ -669,7 +669,7 @@ async function searchDuffelReplacementOffers(
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic True-Cost Recovery Scoring & Top-3 Selection (FR-4.2)
+// Deterministic True-Cost Recovery Scoring & Top-2 Selection (FR-4.2)
 // Formula: True-Cost = ΔFare + (Arrival Delay Hours × $50) + (Extra Stops × $75) + Cabin Downgrade Penalty
 //          + (Missing Checked Bags × $35 per traveler)
 // ---------------------------------------------------------------------------
@@ -979,21 +979,7 @@ function scoreAndSelectTop3Offers(
     selected.push({ category: "Best Value", item: bestValue });
   }
 
-  // 3. Most Convenient (Direct / Matching Airline & Cabin)
-  const byConvenient = [...candidates].sort(
-    (a, b) =>
-      a.convenienceScore - b.convenienceScore ||
-      a.stops - b.stops ||
-      a.arrivalMs - b.arrivalMs
-  );
-  const convenient = pickDistinct(byConvenient, usedOfferIds, usedFlightKeys);
-  if (convenient) {
-    usedOfferIds.add(convenient.offer.id);
-    usedFlightKeys.add(`${convenient.flightNumber}|${convenient.departureIso}`);
-    selected.push({ category: "Most Convenient", item: convenient });
-  }
-
-  return selected.map(({ category, item }, idx) => {
+  return selected.slice(0, 2).map(({ category, item }, idx) => {
     const stopLabel =
       item.stops === 0 ? "Direct" : `${item.stops} Stop${item.stops > 1 ? "s" : ""}`;
     const tag =
