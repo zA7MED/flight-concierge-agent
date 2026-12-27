@@ -108,6 +108,7 @@ export interface BookingToolDeps {
   getBookedOrdersByPhone?: (phoneNumber: string, limit?: number) => Promise<BookedOrder[]>;
   updateBookedOrderStatus?: (orderId: string, status: BookedOrder["status"]) => Promise<void>;
   createDuffelOrderCancellation?: (duffelOrderId: string) => Promise<DuffelCancellationQuoteLike>;
+  listDuffelOrderCancellations?: (duffelOrderId: string) => Promise<DuffelCancellationQuoteLike[]>;
   confirmDuffelOrderCancellation?: (cancellationId: string) => Promise<DuffelCancellationQuoteLike>;
   nowMs: () => number;
   getBaseUrl: () => string;
@@ -137,6 +138,20 @@ const defaultDeps: BookingToolDeps = {
       expires_at: res.data.expires_at,
       confirmed_at: res.data.confirmed_at,
     };
+  },
+  listDuffelOrderCancellations: async (duffelOrderId: string) => {
+    const res = await getDuffelClient().orderCancellations.list({
+      order_id: duffelOrderId,
+    });
+    return (res.data ?? []).map((c) => ({
+      id: c.id,
+      order_id: c.order_id,
+      refund_amount: c.refund_amount,
+      refund_currency: c.refund_currency,
+      refund_to: c.refund_to,
+      expires_at: c.expires_at,
+      confirmed_at: c.confirmed_at,
+    }));
   },
   confirmDuffelOrderCancellation: async (cancellationId: string) => {
     const res = await getDuffelClient().orderCancellations.confirm(cancellationId);
@@ -734,12 +749,16 @@ const requestOrderCancellationParams = z.object({
 const confirmOrderCancellationParams = z.object({
   cancellationId: z
     .string()
-    .min(1)
-    .describe("Exact Duffel cancellation quote ID (ore_...) returned by request_order_cancellation."),
+    .nullable()
+    .describe(
+      "Optional Duffel cancellation quote ID (ore_...); pass null to automatically use the latest pending Duffel quote for the PNR."
+    ),
   bookingReferencePNR: z
     .string()
-    .min(1)
-    .describe("Exact 6-character airline PNR being cancelled."),
+    .nullable()
+    .describe(
+      "6-character airline PNR being cancelled, or null to use the traveler's most recent confirmed booking."
+    ),
 });
 
 const EXPLICIT_CANCEL_CONFIRM_PATTERN =
@@ -854,7 +873,7 @@ export async function executeRequestOrderCancellation(
 }
 
 export async function executeConfirmOrderCancellation(
-  input: { cancellationId: string; bookingReferencePNR: string },
+  input: { cancellationId: string | null; bookingReferencePNR: string | null },
   session: BookingAgentContext | undefined,
   deps: BookingToolDeps = defaultDeps
 ) {
@@ -882,19 +901,25 @@ export async function executeConfirmOrderCancellation(
   }
 
   const fetchOrders = deps.getBookedOrdersByPhone ?? defaultDeps.getBookedOrdersByPhone!;
+  const listCancellations =
+    deps.listDuffelOrderCancellations ?? defaultDeps.listDuffelOrderCancellations!;
   const confirmCancellation =
     deps.confirmDuffelOrderCancellation ?? defaultDeps.confirmDuffelOrderCancellation!;
   const updateStatus =
     deps.updateBookedOrderStatus ?? defaultDeps.updateBookedOrderStatus!;
 
-  const pnr = input.bookingReferencePNR.trim().toUpperCase();
+  const pnr = input.bookingReferencePNR?.trim().toUpperCase() || null;
   const orders = await fetchOrders(session.phoneNumber, 10);
-  const target = orders.find((o) => o.bookingReferencePNR.toUpperCase() === pnr);
+  const target = pnr
+    ? orders.find((o) => o.bookingReferencePNR.toUpperCase() === pnr)
+    : orders.find((o) => o.status === "confirmed");
 
   if (!target) {
     return {
       cancelled: false,
-      error: `Booking ${pnr} was not found under your WhatsApp number.`,
+      error: pnr
+        ? `Booking ${pnr} was not found under your WhatsApp number.`
+        : "No active confirmed booking was found to cancel.",
     };
   }
 
@@ -902,13 +927,47 @@ export async function executeConfirmOrderCancellation(
     return {
       cancelled: false,
       alreadyCancelled: true,
-      bookingReferencePNR: pnr,
-      error: `Booking ${pnr} is already cancelled.`,
+      bookingReferencePNR: target.bookingReferencePNR,
+      error: `Booking ${target.bookingReferencePNR} is already cancelled.`,
+    };
+  }
+
+  // Look up the real live pending Duffel cancellation quote directly from Duffel
+  // so stateless serverless turns never depend on the LLM memorizing an ore_... ID.
+  let resolvedCancellationId: string | null = null;
+  try {
+    const existingQuotes = await listCancellations(target.duffelOrderId);
+    const now = deps.nowMs();
+    const pending = existingQuotes.find((q) => {
+      if (q.confirmed_at) return false;
+      if (q.expires_at && Number.isFinite(Date.parse(q.expires_at))) {
+        return Date.parse(q.expires_at) > now;
+      }
+      return true;
+    });
+    if (pending) {
+      resolvedCancellationId = pending.id;
+    }
+  } catch {
+    // Fall back to explicit cancellationId if provided
+  }
+
+  if (!resolvedCancellationId && input.cancellationId?.trim().startsWith("ore_")) {
+    resolvedCancellationId = input.cancellationId.trim();
+  }
+
+  if (!resolvedCancellationId) {
+    return {
+      cancelled: false,
+      expired: true,
+      bookingReferencePNR: target.bookingReferencePNR,
+      error:
+        "No active pending cancellation quote was found on Duffel (it may have expired). Call request_order_cancellation to generate a fresh quote first.",
     };
   }
 
   try {
-    const confirmed = await confirmCancellation(input.cancellationId.trim());
+    const confirmed = await confirmCancellation(resolvedCancellationId);
     await updateStatus(target.id, "cancelled");
     return {
       cancelled: true,

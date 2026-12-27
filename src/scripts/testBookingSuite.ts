@@ -924,6 +924,17 @@ async function testPostBookingSelfService() {
       refund_to: "balance",
       expires_at: "2026-12-25T12:15:00Z",
     }),
+    listDuffelOrderCancellations: async (duffelOrderId) => [
+      {
+        id: "ore_cancel_quote_01",
+        order_id: duffelOrderId,
+        refund_amount: "385.00",
+        refund_currency: "USD",
+        refund_to: "balance",
+        expires_at: "2026-12-25T12:15:00Z",
+        confirmed_at: null,
+      },
+    ],
     confirmDuffelOrderCancellation: async (cancellationId) => {
       confirmCalls++;
       return {
@@ -985,14 +996,15 @@ async function testPostBookingSelfService() {
   assert.equal(unconfirmedBlocked.cancelled, false);
   assert.equal(confirmCalls, 0);
 
-  // 5. Next turn with explicit confirmation cancels in Duffel and marks Supabase order cancelled
+  // 5. Next turn with explicit confirmation resolves live Duffel quote automatically (even with cancellationId=null)
   ctx.userMessages = ["yes, confirm cancel"];
   const confirmed = await executeConfirmOrderCancellation(
-    { cancellationId: "ore_cancel_quote_01", bookingReferencePNR: "XYZ789" },
+    { cancellationId: null, bookingReferencePNR: "XYZ789" },
     ctx,
     deps
   );
   assert.equal(confirmed.cancelled, true);
+  assert.equal(confirmed.cancellationId, "ore_cancel_quote_01");
   assert.equal(confirmCalls, 1);
   assert.equal(orders[0].status, "cancelled");
 
