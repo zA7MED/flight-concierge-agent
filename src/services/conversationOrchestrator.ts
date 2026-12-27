@@ -4,6 +4,7 @@ import {
   runBookingAgentWithSession,
   type BookingAgentTurnResult,
 } from "../agents/bookingAgent.js";
+import { handleDisruptionWhatsAppReply } from "../agents/disruptionAgent.js";
 import {
   runSearchAgentTurn,
   type SearchAgentTurnResult,
@@ -45,6 +46,10 @@ export interface OrchestratorDeps {
     userMessage: string,
     history: AgentInputItem[]
   ) => Promise<BookingAgentTurnResult>;
+  handleDisruptionReply?: (
+    session: AgentSessionState,
+    userMessage: string
+  ) => Promise<{ reply: string; handled: boolean }>;
 }
 
 const defaultOrchestratorDeps: OrchestratorDeps = {
@@ -56,6 +61,7 @@ const defaultOrchestratorDeps: OrchestratorDeps = {
   runSearchAgent: runSearchAgentTurn,
   runBookingAgent: (session, msg, history) =>
     runBookingAgentWithSession(session, msg, history),
+  handleDisruptionReply: handleDisruptionWhatsAppReply,
 };
 
 const RESET_PATTERN =
@@ -135,6 +141,31 @@ export async function handleIncomingUserMessage(
       session,
       latencyMs: Date.now() - startedAt,
     };
+  }
+
+  // Minimal hook for Agent 3: route replies to a pending proactive disruption alert
+  if (
+    session.activeAgent === "disruption_agent" &&
+    !EXPLICIT_NEW_SEARCH_PATTERN.test(trimmed)
+  ) {
+    const disruptionHandler =
+      deps.handleDisruptionReply ?? handleDisruptionWhatsAppReply;
+    const disruptionTurn = await disruptionHandler(session, trimmed);
+    if (disruptionTurn.handled) {
+      await deps.appendTurn(phoneNumber, "user", "disruption_agent", trimmed);
+      await deps.appendTurn(
+        phoneNumber,
+        "assistant",
+        "disruption_agent",
+        disruptionTurn.reply
+      );
+      return {
+        reply: disruptionTurn.reply,
+        routedAgent: "disruption_agent",
+        session,
+        latencyMs: Date.now() - startedAt,
+      };
+    }
   }
 
   const targetAgent = decideTargetAgent(session, trimmed);

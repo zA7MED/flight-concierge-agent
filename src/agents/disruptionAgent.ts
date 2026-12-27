@@ -7,15 +7,23 @@ import {
 } from "../config/llm.js";
 import {
   getBookedOrderById,
+  getOrCreateSession,
   getSavedProfileByPhone,
   getSupabaseClient,
   saveBookedOrder,
+  upsertSession,
 } from "../config/supabase.js";
+import {
+  normalizeWhatsAppNumber,
+  type SendWhatsAppResult,
+} from "../config/twilio.js";
+import { sendWhatsAppNotification } from "../config/whatsapp.js";
 import {
   parseIsoDurationToMinutes,
   type RankableOffer,
 } from "../services/trueCostRanker.js";
 import type {
+  AgentSessionState,
   BookedOrder,
   CabinClass,
   RankedFlight,
@@ -194,6 +202,7 @@ export interface DisruptionPipelineResult {
   } | null;
   supabasePersisted: boolean;
   supabaseWarning: string | null;
+  whatsappDelivery?: SendWhatsAppResult | null;
   latencyMs: number;
   slaPassed: boolean;
   logs: string[];
@@ -203,6 +212,7 @@ export interface ConfirmRebookingInput {
   disruptionEventId: string;
   offerId: string;
   simulateExpiredOffer?: boolean;
+  cancelOldOrder?: boolean;
   passengers?: Array<{
     title?: "mr" | "ms" | "mrs" | "miss";
     givenName?: string;
@@ -251,6 +261,14 @@ export interface ConfirmRebookingResult {
   message: string;
   updatedOptions?: RecoveryOption[]; // Set with CONFIRMATION_REQUIRED
   missingPassengerFields?: string[]; // Set with PASSENGER_DETAILS_REQUIRED
+  oldTicketCancellation?: {
+    attempted: boolean;
+    status: "cancelled" | "failed" | "skipped";
+    cancellationId?: string | null;
+    refundAmount?: string | null;
+    refundCurrency?: string | null;
+    error?: string | null;
+  } | null;
   supabasePersisted: boolean;
   supabaseWarning: string | null;
   latencyMs: number;
@@ -712,6 +730,23 @@ function getIncludedCheckedBagsCount(offer: RankableOffer): number {
   return Number.isFinite(minIncluded) ? minIncluded : 0;
 }
 
+function getIncludedCarryOnBagsCount(offer: RankableOffer): number {
+  let minIncluded = Infinity;
+  for (const slice of offer.slices) {
+    for (const seg of slice.segments) {
+      for (const pax of seg.passengers) {
+        const qty = (pax.baggages ?? [])
+          .filter((b) => b.type === "carry_on")
+          .reduce((sum, b) => sum + b.quantity, 0);
+        if (qty < minIncluded) {
+          minIncluded = qty;
+        }
+      }
+    }
+  }
+  return Number.isFinite(minIncluded) ? minIncluded : 1;
+}
+
 const RECOVERY_WINDOW_HOURS = 36;
 
 function isFreshDuffelOffer(
@@ -878,10 +913,12 @@ function scoreAndSelectTop3Offers(
         )
       );
 
-    const includedLabel =
+    const carryOnBags = getIncludedCarryOnBagsCount(offer);
+    const checkedLabel =
       checkedBags > 0
         ? `${checkedBags} Checked Bag${checkedBags > 1 ? "s" : ""} Included`
-        : "Carry-on Included";
+        : "0 Checked Bags";
+    const includedLabel = `${carryOnBags} Carry-on + ${checkedLabel}`;
     const baggageIncluded =
       missingBags > 0
         ? `${includedLabel} (${missingBags} checked bag${missingBags > 1 ? "s" : ""} per traveler NOT included)`
@@ -1066,17 +1103,21 @@ function buildFallbackRecoveryCopy(
 
   const lines = options.map(
     (o) =>
-      `${o.rank}. [${o.category}] ${o.airline} (${o.flightNumber}) — Departs ${o.departure}, ${o.stops === 0 ? "Direct" : `${o.stops} stop(s)`}, ${o.fareTotal} ${o.currency} (True-Cost score: $${o.trueCost})`
+      `*${o.rank}. [${o.category}]* ${o.airline} (${o.flightNumber})\n` +
+      `   • ${o.departure} ➔ ${o.arrival} (${o.stops === 0 ? "Direct" : `${o.stops} stop(s)`})\n` +
+      `   • All-in: ${o.fareTotal} ${o.currency} (True-Cost: $${o.trueCost}) | ${o.baggageIncluded}`
   );
 
   const linesAr = options.map(
     (o) =>
-      `${o.rank}. [${CATEGORY_LABELS_AR[o.category]}] ${o.airline} (${o.flightNumber}) - المغادرة ${o.departure}، ${o.stops === 0 ? "مباشرة" : `عدد التوقفات: ${o.stops}`}، ${o.fareTotal} ${o.currency}${o.costBreakdown.missingBags > 0 ? "، بدون شنطة مشحونة كافية" : ""}`
+      `*${o.rank}. [${CATEGORY_LABELS_AR[o.category]}]* ${o.airline} (${o.flightNumber})\n` +
+      `   • ${o.departure} ➔ ${o.arrival} (${o.stops === 0 ? "مباشرة" : `${o.stops} توقف`})\n` +
+      `   • الإجمالي: ${o.fareTotal} ${o.currency} | الشنط: ${o.checkedBagsIncluded > 0 ? `${o.checkedBagsIncluded} مشحونة + هاند باج` : "هاند باج فقط (0 شنط مشحونة)"}${o.costBreakdown.missingBags > 0 ? ` — ناقص ${o.costBreakdown.missingBags} شنطة مشحونة` : ""}`
   );
   const alertAr = [
-    `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) ${statusTextAr}. وجدنا لك هذه البدائل (عدد المسافرين: ${ctx.passengerCount}):`,
+    `مرحباً ${ctx.passengerName}، نبلغك أن رحلتك ${ctx.flightNumber} (${ctx.originIata} ➔ ${ctx.destinationIata}) ${statusTextAr}. جهزنا لك أفضل ${options.length === 2 ? "بديلين" : "البدائل"} لعدد ${ctx.passengerCount} مسافر:`,
     ...linesAr,
-    "اختر أحد الخيارات للتأكيد. لن يتم حجز أي شيء قبل موافقتك.",
+    "رد علي برقم الخيار (1 أو 2) للمراجعة والتأكيد. ما راح يتم أي حجز قبل موافقتك.",
   ].join("\n");
 
   return {
@@ -1084,7 +1125,7 @@ function buildFallbackRecoveryCopy(
     passengerAlert:
       ctx.language === "ar"
         ? alertAr
-        : `Hi ${ctx.passengerName}, we detected that your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) ${statusText}. To protect your trip for ${ctx.passengerCount} traveler(s), we found ${options.length} ready-to-confirm replacement options:\n${lines.join("\n")}\nTap any option to confirm your instant 1-tap rebooking.`,
+        : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) ${statusText}. Here are the Top ${options.length} replacement options for ${ctx.passengerCount} traveler(s):\n${lines.join("\n")}\nReply with 1 or 2 to review and confirm. Nothing will be booked without your explicit confirmation.`,
     optionReasons,
   };
 }
@@ -1441,6 +1482,87 @@ async function persistRebookingAuditToSupabase(params: {
   }
 }
 
+async function sendDisruptionWhatsAppAlert(
+  phoneNumber: string | null,
+  body: string,
+  logs: string[],
+  startMs: number
+): Promise<SendWhatsAppResult> {
+  if (!phoneNumber?.trim()) {
+    logStep(
+      logs,
+      startMs,
+      "ℹ️ No passenger phone number on disruption event; skipped WhatsApp alert."
+    );
+    return {
+      sent: false,
+      to: "",
+      skippedReason: "Missing passenger phone number.",
+    };
+  }
+
+  try {
+    const result = await withTimeout(
+      sendWhatsAppNotification(phoneNumber, body),
+      3000,
+      "WhatsApp alert"
+    );
+    if (result.sent) {
+      logStep(
+        logs,
+        startMs,
+        `📲 Proactive WhatsApp alert sent to ${result.to}${result.messageSid ? ` (sid=${result.messageSid})` : ""}.`
+      );
+    } else {
+      logStep(
+        logs,
+        startMs,
+        `ℹ️ Proactive WhatsApp alert skipped: ${result.skippedReason ?? result.error ?? "provider not configured"}.`
+      );
+    }
+    return result;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logStep(logs, startMs, `⚠️ Proactive WhatsApp alert failed gracefully: ${msg}`);
+    return {
+      sent: false,
+      to: normalizeWhatsAppNumber(phoneNumber),
+      error: msg,
+    };
+  }
+}
+
+async function persistPendingWhatsAppDisruptionSession(
+  ctx: NormalizedDisruptionContext,
+  logs: string[],
+  startMs: number
+): Promise<void> {
+  if (!ctx.phoneNumber?.trim()) return;
+  try {
+    const normalized = normalizeWhatsAppNumber(ctx.phoneNumber);
+    const session = await withTimeout(
+      getOrCreateSession(normalized),
+      1500,
+      "Supabase session load"
+    );
+    session.activeAgent = "disruption_agent";
+    session.activeCheckoutSessionId = `disr:${ctx.disruptionEventId}`;
+    if (ctx.orderId) session.latestOrderId = ctx.orderId;
+    await withTimeout(upsertSession(session), 1500, "Supabase session save");
+    logStep(
+      logs,
+      startMs,
+      `💾 Saved pending WhatsApp disruption session (${ctx.disruptionEventId}).`
+    );
+  } catch (err) {
+    logStep(
+      logs,
+      startMs,
+      `⚠️ Could not save WhatsApp disruption session: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Core Agent 3 Disruption Pipeline (FR-4.1, FR-4.2, FR-4.4, NFR-2.4)
 // ---------------------------------------------------------------------------
@@ -1634,6 +1756,13 @@ export async function runDisruptionAgent(
       logStep(logs, startMs, `⚠️ ${dbResult.warning}`);
     }
 
+    const whatsappDelivery = await sendDisruptionWhatsAppAlert(
+      ctx.phoneNumber,
+      escalationAlert,
+      logs,
+      startMs
+    );
+
     const finalLatency = Date.now() - startMs;
     return {
       disruptionEventId: ctx.disruptionEventId,
@@ -1664,6 +1793,7 @@ export async function runDisruptionAgent(
       },
       supabasePersisted: dbResult.persisted,
       supabaseWarning: dbResult.warning,
+      whatsappDelivery,
       latencyMs: finalLatency,
       slaPassed: finalLatency < SLA_TARGET_MS,
       logs,
@@ -1718,6 +1848,16 @@ export async function runDisruptionAgent(
     logStep(logs, startMs, `⚠️ ${dbResult.warning}`);
   }
 
+  const whatsappDelivery = await sendDisruptionWhatsAppAlert(
+    ctx.phoneNumber,
+    copy.passengerAlert,
+    logs,
+    startMs
+  );
+  if (whatsappDelivery.sent) {
+    await persistPendingWhatsAppDisruptionSession(ctx, logs, startMs);
+  }
+
   const finalLatency = Date.now() - startMs;
   logStep(
     logs,
@@ -1750,6 +1890,7 @@ export async function runDisruptionAgent(
     escalationGuidance: null,
     supabasePersisted: dbResult.persisted,
     supabaseWarning: dbResult.warning,
+    whatsappDelivery,
     latencyMs: finalLatency,
     slaPassed: finalLatency < SLA_TARGET_MS,
     logs,
@@ -2383,9 +2524,89 @@ export async function confirmDisruptionRebooking(
     }
   }
 
+  // Step 5: Safe old-ticket cancellation ONLY after new order is created, saved, and explicitly authorized
+  let oldTicketCancellation: ConfirmRebookingResult["oldTicketCancellation"] = null;
+  const oldDuffelOrderId = originalOrder?.duffelOrderId ?? ctx.duffelOrderId;
+  if (
+    input.cancelOldOrder === true &&
+    !orderWarning &&
+    oldDuffelOrderId &&
+    oldDuffelOrderId !== order.id
+  ) {
+    try {
+      const quote = await withTimeout(
+        duffel.orderCancellations.create({ order_id: oldDuffelOrderId }),
+        5000,
+        "Duffel orderCancellations.create"
+      );
+      const confirmedCancel = await withTimeout(
+        duffel.orderCancellations.confirm(quote.data.id),
+        5000,
+        "Duffel orderCancellations.confirm"
+      );
+      oldTicketCancellation = {
+        attempted: true,
+        status: "cancelled",
+        cancellationId: confirmedCancel.data.id,
+        refundAmount: confirmedCancel.data.refund_amount,
+        refundCurrency: confirmedCancel.data.refund_currency,
+        error: null,
+      };
+      logStep(
+        logs,
+        startMs,
+        `🧾 Cancelled old Duffel order ${oldDuffelOrderId} (cancelId=${confirmedCancel.data.id}, refund=${confirmedCancel.data.refund_amount} ${confirmedCancel.data.refund_currency}).`
+      );
+    } catch (cancelErr) {
+      const cancelMsg = formatDuffelError(cancelErr);
+      oldTicketCancellation = {
+        attempted: true,
+        status: "failed",
+        cancellationId: null,
+        refundAmount: null,
+        refundCurrency: null,
+        error: cancelMsg,
+      };
+      logStep(
+        logs,
+        startMs,
+        `⚠️ Old ticket (${oldDuffelOrderId}) could not be cancelled automatically (${cancelMsg}); new PNR ${order.booking_reference} remains confirmed.`
+      );
+      if (audit.persisted) {
+        try {
+          await withTimeout(
+            Promise.resolve(
+              getSupabaseClient()
+                .from("disruption_rebookings")
+                .update({ error_message: `old_ticket_cancel_failed: ${cancelMsg}` })
+                .eq("id", rebookingId)
+            ),
+            2000,
+            "Supabase cancel note update"
+          );
+        } catch {
+          // Non-fatal: already recorded in logs
+        }
+      }
+    }
+  } else if (input.cancelOldOrder === true && oldDuffelOrderId) {
+    oldTicketCancellation = {
+      attempted: false,
+      status: "skipped",
+      error: orderWarning ?? "Old order matches new order.",
+    };
+  }
+
+  const cancelNote =
+    oldTicketCancellation?.status === "cancelled"
+      ? ` Old ticket cancelled (refund: ${oldTicketCancellation.refundAmount ?? "0"} ${oldTicketCancellation.refundCurrency ?? order.total_currency}).`
+      : oldTicketCancellation?.status === "failed"
+        ? ` Note: automatic cancellation of old ticket ${oldDuffelOrderId} failed (${oldTicketCancellation.error}); please cancel it manually or request airline refund.`
+        : "";
+
   return buildResult(
     expiredRefreshed ? "REBOOKED_AFTER_REFRESH" : "REBOOKED",
-    `Confirmed PNR ${order.booking_reference} on ${selected.airline} (${selected.flightNumber}) for ${order.passengers.length} passenger(s).`,
+    `Confirmed PNR ${order.booking_reference} on ${selected.airline} (${selected.flightNumber}) for ${order.passengers.length} passenger(s).${cancelNote}`,
     {
       duffelOrderId: order.id,
       newPnr: order.booking_reference,
@@ -2395,6 +2616,7 @@ export async function confirmDisruptionRebooking(
       totalPaid,
       currency: order.total_currency,
       executedOfferId: activeOffer.id,
+      oldTicketCancellation,
       supabasePersisted: audit.persisted,
       supabaseWarning: audit.warning ?? orderWarning,
     }
@@ -2426,5 +2648,223 @@ function toRankedFlight(option: RecoveryOption, totalPaid: number): RankedFlight
       totalTrueCost: totalPaid,
     },
     rankScore: totalPaid,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp Inbound Reply Handler (Hard Safety Wall Across Turns)
+// ---------------------------------------------------------------------------
+const DISRUPTION_CANCEL_PATTERN =
+  /^(cancel|stop|no|nevermind|never mind|skip|ignore|إلغاء|الغاء|لا|تجاهل|خلاص)$/i;
+const DISRUPTION_CONFIRM_PATTERN =
+  /^(confirm|yes|ok|okay|proceed|accept|book|book it|confirm rebooking|نعم|اكد|أكد|تأكيد|تاكيد|تم|موافق|ابشر|احجز|يلا)$/i;
+
+function parsePendingDisruptionMarker(marker: string | null): {
+  disruptionEventId: string | null;
+  pendingOfferId: string | null;
+} {
+  if (!marker || !marker.startsWith("disr:")) {
+    return { disruptionEventId: null, pendingOfferId: null };
+  }
+  const [, eventId, offerId] = marker.split(":");
+  return {
+    disruptionEventId: eventId || null,
+    pendingOfferId: offerId || null,
+  };
+}
+
+function pickDisruptionOptionFromMessage(
+  options: RecoveryOption[],
+  userMessage: string
+): RecoveryOption | null {
+  const trimmed = userMessage.trim();
+  const normalized = trimmed.replace(/[١]/g, "1").replace(/[٢]/g, "2");
+  if (/^(?:option\s*)?1$/i.test(normalized) || /(?:الخيار|خيار|رقم)\s*1\b|الأول|الاول/i.test(normalized)) {
+    return options[0] ?? null;
+  }
+  if (/^(?:option\s*)?2$/i.test(normalized) || /(?:الخيار|خيار|رقم)\s*2\b|الثاني|الثانى/i.test(normalized)) {
+    return options[1] ?? null;
+  }
+  const upper = trimmed.toUpperCase();
+  return (
+    options.find(
+      (o) =>
+        trimmed.includes(o.offerId) ||
+        upper.includes(o.flightNumber.toUpperCase())
+    ) ?? null
+  );
+}
+
+function formatOptionReviewReply(opt: RecoveryOption, isAr: boolean): string {
+  if (isAr) {
+    const stopsAr = opt.stops === 0 ? "مباشرة" : `${opt.stops} توقف`;
+    const bagsAr =
+      opt.checkedBagsIncluded > 0
+        ? `${opt.checkedBagsIncluded} شنطة مشحونة + هاند باج`
+        : "هاند باج فقط (0 شنط مشحونة)";
+    const missingAr =
+      opt.costBreakdown.missingBags > 0
+        ? `\n⚠️ تنبيه: هذا الخيار ينقصه ${opt.costBreakdown.missingBags} شنطة مشحونة مقارنة بحجزك الأصلي.`
+        : "";
+    const rulesAr = opt.fareRules.changeable
+      ? "قابلة للتعديل"
+      : "غير قابلة للتعديل";
+    return (
+      `مراجعة الخيار ${opt.rank}: ${opt.airline} (${opt.flightNumber})\n` +
+      `• المسار: ${opt.originIata} ➔ ${opt.destinationIata} (${stopsAr})\n` +
+      `• الموعد: ${opt.departure} ➔ ${opt.arrival}\n` +
+      `• السعر الإجمالي: ${opt.fareTotal} ${opt.currency}\n` +
+      `• الأمتعة: ${bagsAr}${missingAr}\n` +
+      `• الشروط: ${rulesAr}\n\n` +
+      `لإتمام الحجز الجديد وإلغاء التذكرة القديمة، رد بكلمة *نعم* أو *تأكيد* (لن يتم خصم أو حجز أي شيء قبل موافقتك).`
+    );
+  }
+
+  return (
+    `Review Option ${opt.rank}: ${opt.airline} (${opt.flightNumber})\n` +
+    `• Route: ${opt.originIata} ➔ ${opt.destinationIata} (${opt.stops === 0 ? "Direct" : `${opt.stops} stop(s)`})\n` +
+    `• Time: ${opt.departure} ➔ ${opt.arrival}\n` +
+    `• All-in Price: ${opt.fareTotal} ${opt.currency}\n` +
+    `• Baggage: ${opt.baggageIncluded}\n` +
+    `• Fare Rules: ${opt.fareRules.changePenaltySummary}\n\n` +
+    `Reply *CONFIRM* (or *YES*) to book this replacement and cancel your old disrupted ticket. Nothing is booked until you confirm.`
+  );
+}
+
+export async function handleDisruptionWhatsAppReply(
+  session: AgentSessionState,
+  userMessage: string
+): Promise<{
+  reply: string;
+  handled: boolean;
+  rebookResult?: ConfirmRebookingResult;
+}> {
+  const { disruptionEventId, pendingOfferId } = parsePendingDisruptionMarker(
+    session.activeCheckoutSessionId
+  );
+  if (!disruptionEventId) {
+    session.activeAgent = "search_agent";
+    await upsertSession(session);
+    return { handled: false, reply: "" };
+  }
+
+  const record = await fetchDisruptionEventById(disruptionEventId);
+  if (!record || record.recoveryStatus !== "options_presented" || record.options.length === 0) {
+    session.activeAgent = "search_agent";
+    session.activeCheckoutSessionId = null;
+    await upsertSession(session);
+    return { handled: false, reply: "" };
+  }
+
+  const isAr =
+    /[\u0600-\u06FF]/.test(userMessage) ||
+    session.language === "ar" ||
+    record.context.language === "ar";
+  const trimmed = userMessage.trim();
+
+  if (DISRUPTION_CANCEL_PATTERN.test(trimmed)) {
+    session.activeAgent = "search_agent";
+    session.activeCheckoutSessionId = null;
+    await upsertSession(session);
+    return {
+      handled: true,
+      reply: isAr
+        ? "تم الإلغاء، ما حجزنا أي بديل وما تغير حجزك الحالي. إذا بغيت مساعدة ثانية أخبرني."
+        : "No problem — nothing was booked and your current reservation was left untouched. Let me know if you need anything else.",
+    };
+  }
+
+  // Step 1: Select Option 1 or Option 2 -> stage for explicit confirmation (Hard Safety Wall)
+  const pickedOption = pickDisruptionOptionFromMessage(record.options, trimmed);
+  if (pickedOption) {
+    session.activeAgent = "disruption_agent";
+    session.activeCheckoutSessionId = `disr:${disruptionEventId}:${pickedOption.offerId}`;
+    await upsertSession(session);
+    return {
+      handled: true,
+      reply: formatOptionReviewReply(pickedOption, isAr),
+    };
+  }
+
+  // Step 2: Explicit confirmation for the staged option
+  if (pendingOfferId && DISRUPTION_CONFIRM_PATTERN.test(trimmed)) {
+    const result = await confirmDisruptionRebooking({
+      disruptionEventId,
+      offerId: pendingOfferId,
+      cancelOldOrder: true,
+    });
+
+    if (result.code === "CONFIRMATION_REQUIRED") {
+      const updated = result.updatedOptions?.[0];
+      if (updated) {
+        session.activeCheckoutSessionId = `disr:${disruptionEventId}:${updated.offerId}`;
+        await upsertSession(session);
+      }
+      const changeAr = updated
+        ? `تنبيه مهم: تغير العرض إلى ${updated.fareTotal} ${updated.currency} (${updated.airline} ${updated.flightNumber}). لم يتم حجز أي شيء بعد.\nرد بكلمة *تأكيد* مرة ثانية إذا توافق على السعر والشروط الجديدة، أو *إلغاء*.`
+        : "تغير السعر أو شروط التذكرة، ولم يتم حجز أي شيء. رد بكلمة *تأكيد* للمتابعة أو *إلغاء*.";
+      return {
+        handled: true,
+        rebookResult: result,
+        reply: isAr
+          ? changeAr
+          : `${result.message}\nReply *CONFIRM* to accept, or *CANCEL* to abort.`,
+      };
+    }
+
+    if (result.code === "PASSENGER_DETAILS_REQUIRED") {
+      return {
+        handled: true,
+        rebookResult: result,
+        reply: isAr
+          ? `ما قدرنا نكمل الحجز لأن فيه بيانات مسافر ناقصة: ${(result.missingPassengerFields ?? []).join("، ")}. ما تم حجز أي شيء.`
+          : result.message,
+      };
+    }
+
+    session.activeAgent = "search_agent";
+    session.activeCheckoutSessionId = null;
+    await upsertSession(session);
+
+    if (result.success) {
+      const cancelAr =
+        result.oldTicketCancellation?.status === "cancelled"
+          ? `\nتم إلغاء التذكرة القديمة بنجاح (الاسترداد: ${result.oldTicketCancellation.refundAmount ?? "0"} ${result.oldTicketCancellation.refundCurrency ?? result.currency}).`
+          : result.oldTicketCancellation?.status === "failed"
+            ? `\nتنبيه: حجزك الجديد مؤكد، لكن تعذر إلغاء التذكرة القديمة تلقائياً (${result.oldTicketCancellation.error}). يرجى مراجعة شركة الطيران لإلغائها.`
+            : "";
+      const replyAr =
+        `✅ أبشر! تم تأكيد حجزك البديل بنجاح:\n` +
+        `• رقم الحجز الجديد (PNR): *${result.newPnr}*\n` +
+        `• الرحلة: ${result.airline} (${result.flightNumber})\n` +
+        `• عدد المسافرين: ${result.passengerCount}\n` +
+        `• الإجمالي المدفوع: ${result.totalPaid} ${result.currency}` +
+        cancelAr;
+
+      return {
+        handled: true,
+        rebookResult: result,
+        reply: isAr ? replyAr : `✅ ${result.message}`,
+      };
+    }
+
+    return {
+      handled: true,
+      rebookResult: result,
+      reply: isAr
+        ? `عذراً، ما اكتمل الحجز: ${result.message}`
+        : `Could not complete rebooking: ${result.message}`,
+    };
+  }
+
+  return {
+    handled: true,
+    reply: isAr
+      ? pendingOfferId
+        ? "لإتمام الحجز البديل رد بكلمة *تأكيد* (أو *إلغاء* للتراجع، أو اختر 1 / 2 لتبديل الخيار)."
+        : "اختر *1* أو *2* لعرض تفاصيل البديل قبل التأكيد، أو اكتب *إلغاء*."
+      : pendingOfferId
+        ? "Reply *CONFIRM* to book the selected replacement, *1* or *2* to switch option, or *CANCEL* to abort."
+        : "Please reply *1* or *2* to review a replacement option first, or *CANCEL* to dismiss.",
   };
 }

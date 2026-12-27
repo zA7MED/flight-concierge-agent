@@ -10,7 +10,22 @@ const tables: Record<string, Row[]> = {
   disruption_events: [],
   disruption_rebookings: [],
   profiles: [],
+  sessions: [],
+  session_messages: [],
 };
+
+function canonicalizeJsonb(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(canonicalizeJsonb);
+  if (val !== null && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(obj).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))) {
+      if (obj[k] !== undefined) out[k] = canonicalizeJsonb(obj[k]);
+    }
+    return out;
+  }
+  return val;
+}
 
 // Minimal Supabase REST stand-in: select, insert, upsert and conditional update
 const supabase = http.createServer((req, res) => {
@@ -25,11 +40,13 @@ const supabase = http.createServer((req, res) => {
     );
     let rows = matches;
     if (req.method === "PATCH") {
-      matches.forEach((row) => Object.assign(row, JSON.parse(body)));
+      const patch = canonicalizeJsonb(JSON.parse(body)) as Row;
+      matches.forEach((row) => Object.assign(row, patch));
     } else if (req.method === "POST") {
-      rows = [JSON.parse(body)].flat();
+      rows = [canonicalizeJsonb(JSON.parse(body))].flat() as Row[];
       for (const row of rows) {
-        const existing = table.find((r) => r.id === row.id);
+        const key = row.id !== undefined ? "id" : row.phone_number !== undefined ? "phone_number" : null;
+        const existing = key ? table.find((r) => r[key] === row[key]) : undefined;
         if (existing) Object.assign(existing, row);
         else table.push(row);
       }
@@ -346,6 +363,64 @@ assert.deepEqual(allowed, [200, 200, 404, 200]);
 assert.equal(tables.disruption_events.length, 2);
 assert.equal(await call("/health"), 200);
 assert.equal(await call("/simulator.html"), 200);
+
+// Task 1-4: WhatsApp alert + 2-step reply + jsonb key-reordered fareRules + old-ticket cancel + Gulf Arabic
+const { handleIncomingUserMessage } = await import("./src/services/conversationOrchestrator.js");
+let cancelMode: "ok" | "fail" = "ok";
+let cancelCalls = 0;
+duffel.orderCancellations = {
+  create: async ({ order_id }: { order_id: string }) => {
+    cancelCalls++;
+    if (cancelMode === "fail") throw new Error(`ineligible for ${order_id}`);
+    return { data: { id: "oca_1", refund_amount: "205.00", refund_currency: "USD" } };
+  },
+  confirm: async (id: string) => ({
+    data: { id, refund_amount: "205.00", refund_currency: "USD", confirmed_at: new Date().toISOString() },
+  }),
+};
+
+// Simulate jsonb key reordering after price/rule change, then 2nd confirm + safe old-ticket cancel failure
+reset();
+event = await disrupt();
+inventory[1].total_amount = "315.00";
+inventory[1].conditions = { refund_before_departure: { allowed: true }, change_before_departure: { allowed: false } };
+result = await confirm(event.disruptionEventId, "off_a", { cancelOldOrder: true });
+assert.equal(result.code, "CONFIRMATION_REQUIRED");
+assert.equal(cancelCalls, 0, "Must never cancel old ticket before new order succeeds");
+
+cancelMode = "fail";
+result = await confirm(event.disruptionEventId, "off_a", { cancelOldOrder: true });
+assert.equal(result.code, "REBOOKED");
+assert.equal(result.oldTicketCancellation?.status, "failed");
+assert.equal(result.newPnr, "PNR1", "New PNR must still be returned when old cancel fails");
+
+// Gulf Arabic WhatsApp 2-step confirmation flow (Hard Safety Wall + cancel old ticket)
+reset();
+cancelMode = "ok";
+cancelCalls = 0;
+event = await disrupt();
+tables.sessions.push({
+  phone_number: profile.phoneNumber,
+  language: "ar",
+  active_agent: "disruption_agent",
+  saved_profile: profile,
+  last_search_criteria: null,
+  last_ranked_flights: [],
+  active_checkout_session_id: `disr:${event.disruptionEventId}`,
+  latest_order_id: "original",
+  updated_at: new Date().toISOString(),
+});
+const step1Ar = await handleIncomingUserMessage(profile.phoneNumber, "١");
+assert.equal(step1Ar.routedAgent, "disruption_agent");
+assert.equal(created.length, 0, "Selecting 1 must NOT book without confirmation");
+assert.match(step1Ar.reply, /تأكيد/);
+
+const step2Ar = await handleIncomingUserMessage(profile.phoneNumber, "تأكيد");
+assert.equal(step2Ar.routedAgent, "disruption_agent");
+assert.equal(created.length, 1);
+assert.equal(cancelCalls, 1);
+assert.match(step2Ar.reply, /PNR1/);
+assert.match(step2Ar.reply, /تم إلغاء التذكرة القديمة/);
 
 console.log("All Agent 3 disruption tests passed.");
 process.exit(0);
