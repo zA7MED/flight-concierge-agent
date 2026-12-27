@@ -11,6 +11,8 @@ import {
   getSupabaseClient,
   saveBookedOrder,
 } from "../config/supabase.js";
+import { normalizeWhatsAppNumber } from "../config/twilio.js";
+import { sendWhatsAppNotification } from "../config/whatsapp.js";
 import {
   parseIsoDurationToMinutes,
   type RankableOffer,
@@ -37,6 +39,9 @@ const DUFFEL_OFFER_GET_TIMEOUT_MS = 3500;
 const DUFFEL_ORDER_CREATE_TIMEOUT_MS = 20000;
 const SUPABASE_WRITE_TIMEOUT_MS = 3000;
 const GEMINI_CALL_TIMEOUT_MS = 3200;
+const WHATSAPP_SEND_TIMEOUT_MS = 3000;
+const ALERT_CLAIM_TIMEOUT_MS = 1500;
+const ALERT_REPEAT_WINDOW_MS = 10 * 60_000;
 const SLA_TARGET_MS = 10_000;
 
 const CABIN_RANK: Record<CabinClass, number> = {
@@ -165,6 +170,12 @@ export interface RecoveryOption {
   };
 }
 
+export interface WhatsAppAlertResult {
+  sent: boolean; // Accepted by the WhatsApp provider, which may still fail to deliver it
+  repeat: boolean; // Not sent because the traveler already got this alert
+  reason: string | null; // Why it was not sent
+}
+
 export interface DisruptionPipelineResult {
   disruptionEventId: string;
   actionRequired: boolean;
@@ -192,6 +203,7 @@ export interface DisruptionPipelineResult {
     recommendedAction: string;
     humanHandoffRequired: boolean;
   } | null;
+  whatsappAlert: WhatsAppAlertResult | null; // null when no alert was needed
   supabasePersisted: boolean;
   supabaseWarning: string | null;
   latencyMs: number;
@@ -273,6 +285,7 @@ interface StoredDisruptionRecord {
 
 // Auxiliary in-memory store used only if Supabase migration has not yet been applied
 const memoryDisruptionStore = new Map<string, StoredDisruptionRecord>();
+const memoryAlertClaims = new Map<string, number>();
 
 // ---------------------------------------------------------------------------
 // Utility Helpers
@@ -497,8 +510,11 @@ async function resolveDisruptionContext(
   }
 
   let savedProfile: SavedProfile | null = existingOrder?.passenger ?? null;
-  const phoneToLookup =
-    input.phoneNumber?.trim() || existingOrder?.phoneNumber || null;
+  const rawPhone = input.phoneNumber?.trim() || existingOrder?.phoneNumber;
+  // Profiles are stored under the "whatsapp:+971..." form
+  const phoneToLookup = rawPhone
+    ? normalizeWhatsAppNumber(rawPhone.replace(/[\s()-]/g, ""))
+    : null;
 
   if (!savedProfile && phoneToLookup) {
     try {
@@ -1055,6 +1071,12 @@ const CATEGORY_LABELS_AR: Record<RecoveryCategory, string> = {
   "Most Convenient": "الأنسب",
 };
 
+// Travelers cannot choose an option on WhatsApp yet, so the alert must not ask them to
+const ALERT_CLOSING: Record<SupportedLanguage, string> = {
+  en: "Nothing has been booked or changed yet. Our team will confirm your choice with you before booking.",
+  ar: "لم يتم حجز أو تغيير أي شيء حتى الآن. سيتواصل معك فريقنا لتأكيد اختيارك قبل الحجز.",
+};
+
 function buildFallbackRecoveryCopy(
   ctx: NormalizedDisruptionContext,
   options: RecoveryOption[]
@@ -1080,17 +1102,17 @@ function buildFallbackRecoveryCopy(
 
   const lines = options.map(
     (o) =>
-      `${o.rank}. [${o.category}] ${o.airline} (${o.flightNumber}) — Departs ${o.departure}, ${o.stops === 0 ? "Direct" : `${o.stops} stop(s)`}, ${o.fareTotal} ${o.currency} (True-Cost score: $${o.trueCost})`
+      `• [${o.category}] ${o.airline} (${o.flightNumber}) — Departs ${o.departure}, ${o.stops === 0 ? "Direct" : `${o.stops} stop(s)`}, ${o.fareTotal} ${o.currency}${o.costBreakdown.missingBags > 0 ? ", without enough checked bags" : ""}`
   );
 
   const linesAr = options.map(
     (o) =>
-      `${o.rank}. [${CATEGORY_LABELS_AR[o.category]}] ${o.airline} (${o.flightNumber}) - المغادرة ${o.departure}، ${o.stops === 0 ? "مباشرة" : `عدد التوقفات: ${o.stops}`}، ${o.fareTotal} ${o.currency}${o.costBreakdown.missingBags > 0 ? "، بدون شنطة مشحونة كافية" : ""}`
+      `• [${CATEGORY_LABELS_AR[o.category]}] ${o.airline} (${o.flightNumber}) - المغادرة ${o.departure}، ${o.stops === 0 ? "مباشرة" : `عدد التوقفات: ${o.stops}`}، ${o.fareTotal} ${o.currency}${o.costBreakdown.missingBags > 0 ? "، بدون شنطة مشحونة كافية" : ""}`
   );
   const alertAr = [
     `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) ${statusTextAr}. وجدنا لك هذه البدائل (عدد المسافرين: ${ctx.passengerCount}):`,
     ...linesAr,
-    "اختر أحد الخيارات للتأكيد. لن يتم حجز أي شيء قبل موافقتك.",
+    ALERT_CLOSING.ar,
   ].join("\n");
 
   return {
@@ -1098,7 +1120,7 @@ function buildFallbackRecoveryCopy(
     passengerAlert:
       ctx.language === "ar"
         ? alertAr
-        : `Hi ${ctx.passengerName}, we detected that your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) ${statusText}. To protect your trip for ${ctx.passengerCount} traveler(s), we found ${options.length} ready-to-confirm replacement options:\n${lines.join("\n")}\nTap any option to confirm your instant 1-tap rebooking.`,
+        : `Hi ${ctx.passengerName}, we detected that your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) ${statusText}. To protect your trip for ${ctx.passengerCount} traveler(s), we found these replacement options:\n${lines.join("\n")}\n${ALERT_CLOSING.en}`,
     optionReasons,
   };
 }
@@ -1163,10 +1185,11 @@ async function generateGeminiRecoveryCopy(
   - Use ONLY the exact flight numbers, airlines, times, and prices provided below. Never invent numbers.
   - Say that all ${ctx.passengerCount} passenger(s) will travel together on one new booking.
 - Never say the current booking number (PNR) stays the same. Rebooking creates a new PNR.
-- Nothing is booked yet. The passenger must choose and confirm an option first.
+- Nothing is booked yet. Do not ask the passenger to reply, choose, tap or click, and do not mention a link. A closing line with the next step is added after your text.
+- In passengerAlert, list every option with a "•" bullet, never with numbers. Use *bold* at most; no "#" headers. Keep it under 900 characters.
 - If baggageIncluded says a checked bag is NOT included, mention it.
   - Reply in ${ctx.language === "ar" ? "natural warm Arabic (with clear flight codes)" : "clear, empathetic English"}.
-  - Return strictly valid JSON with keys: "reasoningSummary" (string, max 2 sentences), "passengerAlert" (string, concise WhatsApp/iOS alert), and "optionReasons" (object mapping each offerId to a 1-sentence reason).
+  - Return strictly valid JSON with keys: "reasoningSummary" (string, max 2 sentences), "passengerAlert" (string, concise WhatsApp alert), and "optionReasons" (object mapping each offerId to a 1-sentence reason).
 
   DISRUPTION EVENT:
   - Passenger: ${ctx.passengerName} (Group size: ${ctx.passengerCount})
@@ -1210,7 +1233,7 @@ async function generateGeminiRecoveryCopy(
                 parsed.reasoningSummary.trim()
                 ? parsed.reasoningSummary.trim()
                 : fallback.reasoningSummary,
-            passengerAlert: parsed.passengerAlert.trim(),
+            passengerAlert: `${parsed.passengerAlert.trim()}\n${ALERT_CLOSING[ctx.language]}`,
             optionReasons:
               parsed.optionReasons && typeof parsed.optionReasons === "object"
                 ? parsed.optionReasons
@@ -1232,6 +1255,120 @@ async function generateGeminiRecoveryCopy(
   }
 
   return { copy: fallback, modelUsed: null };
+}
+
+/**
+ * Identifies one alert: same traveler, flight, problem, and whether options were found.
+ * Hashed so the phone number is not stored again.
+ */
+function getAlertKey(ctx: NormalizedDisruptionContext, hasOptions: boolean): string {
+  const parts = [
+    ctx.phoneNumber,
+    normalizeFlightNumber(ctx.flightNumber),
+    ctx.originIata,
+    ctx.destinationIata,
+    ctx.departureDate,
+    ctx.status,
+    ctx.delayMinutes,
+    hasOptions,
+  ];
+  return crypto.createHash("sha256").update(parts.join("|")).digest("hex");
+}
+
+/**
+ * Reserves the alert before it is sent, so of two clicks at the same moment only one sends.
+ * Returns false when the same alert was reserved within ALERT_REPEAT_WINDOW_MS.
+ */
+async function claimAlert(key: string, logs: string[], startMs: number): Promise<boolean> {
+  const now = Date.now();
+  const cutoff = now - ALERT_REPEAT_WINDOW_MS;
+
+  const claimInDatabase = async (): Promise<boolean> => {
+    const table = getSupabaseClient().from("disruption_alerts");
+    const sent_at = new Date(now).toISOString();
+    const inserted = await table.insert({ id: key, sent_at });
+    if (!inserted.error) return true;
+    if (inserted.error.code !== "23505") throw new Error(inserted.error.message);
+
+    // The key exists: take it over only if that alert is old enough
+    const { data, error } = await getSupabaseClient()
+      .from("disruption_alerts")
+      .update({ sent_at })
+      .eq("id", key)
+      .lt("sent_at", new Date(cutoff).toISOString())
+      .select("id");
+    if (error) throw new Error(error.message);
+    return (data ?? []).length === 1;
+  };
+
+  try {
+    return await withTimeout(claimInDatabase(), ALERT_CLAIM_TIMEOUT_MS, "Alert repeat check");
+  } catch (err) {
+    // An alert matters more than a possible repeat, so carry on with this server's memory
+    logStep(
+      logs,
+      startMs,
+      `⚠️ Repeat check is using memory only (${err instanceof Error ? err.message : String(err)}). Run supabase/agent3_disruption_migration.sql if disruption_alerts is missing.`
+    );
+    if ((memoryAlertClaims.get(key) ?? 0) > cutoff) return false;
+    memoryAlertClaims.set(key, now);
+    return true;
+  }
+}
+
+/** Lets the alert be tried again after WhatsApp refused it. */
+async function releaseAlert(key: string): Promise<void> {
+  memoryAlertClaims.delete(key);
+  await withTimeout(
+    Promise.resolve(getSupabaseClient().from("disruption_alerts").delete().eq("id", key)),
+    ALERT_CLAIM_TIMEOUT_MS,
+    "Alert release"
+  ).catch(() => undefined);
+}
+
+/**
+ * Sends the alert to the traveler once. Never throws: a failed message must not stop the recovery.
+ */
+async function sendAlertOnWhatsApp(
+  ctx: NormalizedDisruptionContext,
+  alert: string,
+  hasOptions: boolean,
+  logs: string[],
+  startMs: number
+): Promise<WhatsAppAlertResult> {
+  const finish = (result: WhatsAppAlertResult, message: string): WhatsAppAlertResult => {
+    logStep(logs, startMs, message);
+    return result;
+  };
+  const notSent = (reason: string) =>
+    finish({ sent: false, repeat: false, reason }, `⚠️ WhatsApp alert not sent: ${reason}`);
+
+  if (!ctx.phoneNumber) return notSent("No phone number for this traveler.");
+
+  const key = getAlertKey(ctx, hasOptions);
+  if (!(await claimAlert(key, logs, startMs))) {
+    const reason = `Same alert already handled in the last ${ALERT_REPEAT_WINDOW_MS / 60_000} minutes.`;
+    return finish({ sent: false, repeat: true, reason }, `🔁 Repeat WhatsApp alert blocked: ${reason}`);
+  }
+
+  try {
+    const delivery = await withTimeout(
+      sendWhatsAppNotification(ctx.phoneNumber, alert),
+      WHATSAPP_SEND_TIMEOUT_MS,
+      "WhatsApp alert"
+    );
+    if (delivery.sent) {
+      return finish(
+        { sent: true, repeat: false, reason: null },
+        "📲 Alert sent to the traveler on WhatsApp."
+      );
+    }
+    await releaseAlert(key);
+    return notSent(delivery.error ?? delivery.skippedReason ?? "Unknown WhatsApp error.");
+  } catch (err) {
+    // No answer in time: it may still arrive, so the alert stays reserved
+    return notSent(err instanceof Error ? err.message : String(err));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1535,6 +1672,7 @@ export async function runDisruptionAgent(
       aiReasoningSummary: null,
       aiModelUsed: null,
       escalationGuidance: null,
+      whatsappAlert: null,
       supabasePersisted: dbResult.persisted,
       supabaseWarning: dbResult.warning,
       latencyMs: finalLatency,
@@ -1623,9 +1761,11 @@ export async function runDisruptionAgent(
 
     const escalationAlert = ctx.language === "ar"
       ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) تأثرت بتغيير كبير، ولم نجد رحلات بديلة متاحة خلال 24 ساعة (عدد المسافرين: ${ctx.passengerCount}). حوّلنا طلبك إلى فريق خدمة العملاء لمتابعة الاسترداد أو إيجاد بديل.`
-      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) encountered a major disruption and no automated Duffel rebooking inventory is currently available within 24 hours for ${ctx.passengerCount} traveler(s). Our human concierge team has been alerted to process an involuntary refund, travel voucher, or interline re-protection for you immediately.`;
+      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) has had a major disruption, and we found no replacement flights within 24 hours for ${ctx.passengerCount} traveler(s). We have passed your case to our team to follow up on a refund or another option.`;
 
     logStep(logs, startMs, `🛟 ${escalationReason} Flagged for human escalation.`);
+
+    const whatsappAlert = await sendAlertOnWhatsApp(ctx, escalationAlert, false, logs, startMs);
 
     const latencyMs = Date.now() - startMs;
     const record: StoredDisruptionRecord = {
@@ -1676,6 +1816,7 @@ export async function runDisruptionAgent(
         recommendedAction,
         humanHandoffRequired: true,
       },
+      whatsappAlert,
       supabasePersisted: dbResult.persisted,
       supabaseWarning: dbResult.warning,
       latencyMs: finalLatency,
@@ -1705,6 +1846,8 @@ export async function runDisruptionAgent(
       opt.aiRationale = copy.optionReasons[opt.offerId];
     }
   }
+
+  const whatsappAlert = await sendAlertOnWhatsApp(ctx, copy.passengerAlert, true, logs, startMs);
 
   const preDbLatency = Date.now() - startMs;
   const record: StoredDisruptionRecord = {
@@ -1762,6 +1905,7 @@ export async function runDisruptionAgent(
     aiReasoningSummary: copy.reasoningSummary,
     aiModelUsed: modelUsed,
     escalationGuidance: null,
+    whatsappAlert,
     supabasePersisted: dbResult.persisted,
     supabaseWarning: dbResult.warning,
     latencyMs: finalLatency,

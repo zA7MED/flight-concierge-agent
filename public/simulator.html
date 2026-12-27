@@ -178,6 +178,10 @@
           <input id="passengerName" value="Ahmed Al Mansoori" />
         </div>
         <div class="field">
+          <label for="phoneNumber">WhatsApp No.</label>
+          <input id="phoneNumber" type="tel" placeholder="Blank = no alert" autocomplete="off" />
+        </div>
+        <div class="field">
           <label for="agentKey">Agent 3 Key (live site)</label>
           <input id="agentKey" type="password" autocomplete="off" />
         </div>
@@ -204,6 +208,7 @@
         <div class="panel-header">
           <div class="panel-title">Live Agent Logs</div>
           <div style="display:flex; gap:6px; align-items:center;">
+            <div id="whatsapp-badge" class="badge" style="display:none;"></div>
             <div id="db-badge" class="badge" style="display:none;"></div>
             <div id="latency-badge" class="badge" style="display:none;">0ms</div>
           </div>
@@ -280,12 +285,15 @@
     }
 
     async function trigger(status, delayMinutes, simulateZeroAlternatives = false) {
+      const triggerButtons = document.querySelectorAll('.controls button');
+      triggerButtons.forEach(btn => { btn.disabled = true; });
       const terminal = document.getElementById('terminal');
       const optionsContainer = document.getElementById('options-container');
       const aiContainer = document.getElementById('ai-container');
       const rebookStatus = document.getElementById('rebook-status');
       const latencyBadge = document.getElementById('latency-badge');
       const dbBadge = document.getElementById('db-badge');
+      const whatsappBadge = document.getElementById('whatsapp-badge');
 
       terminal.innerHTML = '<div class="log-line">Sending webhook event to Agent 3...</div>';
       optionsContainer.innerHTML = '<div style="color:#6B7280; font-size:14px;">Running live recovery pipeline...</div>';
@@ -293,6 +301,7 @@
       rebookStatus.innerHTML = '';
       latencyBadge.style.display = 'none';
       dbBadge.style.display = 'none';
+      whatsappBadge.style.display = 'none';
 
       const payload = {
         flightNumber: document.getElementById('flightNumber').value.trim(),
@@ -303,6 +312,7 @@
         cabinClass: document.getElementById('cabinClass').value,
         originalFare: Number(document.getElementById('originalFare').value) || 0,
         passengerName: document.getElementById('passengerName').value.trim(),
+        phoneNumber: document.getElementById('phoneNumber').value.trim(),
         language: document.getElementById('language').value,
         status,
         delayMinutes,
@@ -320,6 +330,15 @@
         dbBadge.textContent = data.supabasePersisted ? 'Supabase Logged' : 'DB Migration Pending';
         dbBadge.className = `badge ${data.supabasePersisted ? '' : 'warn'}`;
         dbBadge.style.display = 'inline-block';
+
+        if (data.whatsappAlert) {
+          whatsappBadge.textContent = data.whatsappAlert.sent
+            ? 'WhatsApp Sent'
+            : data.whatsappAlert.repeat ? 'Repeat Alert Blocked' : 'WhatsApp Not Sent';
+          whatsappBadge.className = `badge ${data.whatsappAlert.sent ? '' : 'warn'}`;
+          whatsappBadge.title = data.whatsappAlert.reason || '';
+          whatsappBadge.style.display = 'inline-block';
+        }
 
         terminal.innerHTML = (data.logs || [])
           .map(log => `<div class="log-line">${escapeHtml(log)}</div>`)
@@ -363,6 +382,8 @@
       } catch (err) {
         terminal.innerHTML = `<div class="log-line">❌ Error: ${escapeHtml(err.message)}</div>`;
         optionsContainer.innerHTML = '';
+      } finally {
+        triggerButtons.forEach(btn => { btn.disabled = false; });
       }
     }
 

@@ -40,7 +40,8 @@ declare
   optional_tables text[] := array[
     'session_messages',
     'disruption_events',
-    'disruption_rebookings'
+    'disruption_rebookings',
+    'disruption_alerts'
   ];
 begin
   foreach tbl in array optional_tables loop

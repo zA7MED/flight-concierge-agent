@@ -79,9 +79,20 @@ create index if not exists idx_disruption_rebookings_event_id
 create index if not exists idx_disruption_rebookings_created_at
   on public.disruption_rebookings (created_at desc);
 
+-- 3. Alerts already sent on WhatsApp, so a repeated event does not message the traveler twice.
+--    id is a hash of the traveler, flight and problem; it holds no personal details.
+create table if not exists public.disruption_alerts (
+  id text primary key,
+  sent_at timestamptz not null default now()
+);
+
+alter table public.disruption_alerts enable row level security;
+revoke all on table public.disruption_alerts from public, anon, authenticated;
+
 -- Grant PostgREST service_role access matching base schema.sql
 grant usage on schema public to service_role;
 grant all privileges on table
   public.disruption_events,
-  public.disruption_rebookings
+  public.disruption_rebookings,
+  public.disruption_alerts
 to service_role;

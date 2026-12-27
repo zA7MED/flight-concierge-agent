@@ -10,7 +10,9 @@ const tables: Record<string, Row[]> = {
   disruption_events: [],
   disruption_rebookings: [],
   profiles: [],
+  disruption_alerts: [],
 };
+let alertsTableMissing = false;
 
 // Minimal Supabase REST stand-in: select, insert, upsert and conditional update
 const supabase = http.createServer((req, res) => {
@@ -19,15 +21,32 @@ const supabase = http.createServer((req, res) => {
   req.on("end", () => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const table = tables[url.pathname.split("/").pop() ?? ""];
-    const filters = [...url.searchParams].filter(([, value]) => value.startsWith("eq."));
+    const reply = (status: number, data: unknown) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+    if (table === tables.disruption_alerts && alertsTableMissing) {
+      return reply(404, { code: "PGRST205", message: "table not found" });
+    }
+    const filters = [...url.searchParams].filter(([, value]) => /^(eq|lt)\./.test(value));
     const matches = table.filter((row) =>
-      filters.every(([column, value]) => String(row[column]) === value.slice(3))
+      filters.every(([column, value]) =>
+        value.startsWith("lt.")
+          ? String(row[column]) < value.slice(3)
+          : String(row[column]) === value.slice(3)
+      )
     );
     let rows = matches;
     if (req.method === "PATCH") {
       matches.forEach((row) => Object.assign(row, JSON.parse(body)));
+    } else if (req.method === "DELETE") {
+      matches.forEach((row) => table.splice(table.indexOf(row), 1));
     } else if (req.method === "POST") {
       rows = [JSON.parse(body)].flat();
+      const isUpsert = String(req.headers.prefer ?? "").includes("merge-duplicates");
+      if (!isUpsert && rows.some((row) => table.some((r) => r.id === row.id))) {
+        return reply(409, { code: "23505", message: "duplicate key" });
+      }
       for (const row of rows) {
         const existing = table.find((r) => r.id === row.id);
         if (existing) Object.assign(existing, row);
@@ -35,8 +54,7 @@ const supabase = http.createServer((req, res) => {
       }
     }
     const single = (req.headers.accept ?? "").includes("pgrst.object");
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(single ? rows[0] ?? null : rows));
+    reply(200, single ? rows[0] ?? null : rows);
   });
 });
 await new Promise<void>((resolve) => supabase.listen(0, "127.0.0.1", resolve));
@@ -44,6 +62,21 @@ process.env.SUPABASE_URL = `http://127.0.0.1:${(supabase.address() as AddressInf
 process.env.SUPABASE_SERVICE_ROLE_KEY = "fake";
 process.env.DUFFEL_ACCESS_TOKEN = "duffel_test_fake";
 process.env.GEMINI_API_KEY = ""; // Forces the deterministic alert
+
+// Fake WhatsApp, so a developer's real keys in .env never message anyone
+process.env.WHATSAPP_PROVIDER = "meta";
+process.env.META_WHATSAPP_ACCESS_TOKEN = "fake";
+process.env.META_WHATSAPP_PHONE_NUMBER_ID = "123";
+let whatsappSent: Row[] = [];
+let onWhatsApp: () => Response | Promise<Response> = () =>
+  Response.json({ messages: [{ id: "wamid.1" }] });
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (!url.startsWith("https://graph.facebook.com/")) return realFetch(input, init);
+  whatsappSent.push(JSON.parse(String(init?.body)));
+  return onWhatsApp();
+};
 
 const { getDuffelClient } = await import("./src/config/duffel.js");
 const { runDisruptionAgent, confirmDisruptionRebooking } = await import("./src/agents/disruptionAgent.js");
@@ -142,6 +175,8 @@ async function disrupt(pax = 1, extra: Row = {}) {
 
 function reset(pax = 1) {
   created = [];
+  whatsappSent = [];
+  onWhatsApp = () => Response.json({ messages: [{ id: "wamid.1" }] });
   livePrices = {};
   onCreate = () => {};
   Object.values(tables).forEach((rows) => rows.splice(0));
@@ -188,7 +223,97 @@ assert.match(noBag.baggageIncluded, /NOT included/);
 assert.match(event.aiAlert!, /مرحباً/);
 assert.ok(event.aiAlert!.includes(`${DAY} 00:50`) && !event.aiAlert!.includes("UTC"));
 
+// The alert reaches the traveler on WhatsApp once, without booking or asking for a reply
+assert.deepEqual(event.whatsappAlert, { sent: true, repeat: false, reason: null });
+assert.equal(whatsappSent.length, 1);
+assert.equal(whatsappSent[0].to, "971500000001");
+assert.equal(whatsappSent[0].text.body, event.aiAlert);
+assert.match(event.aiAlert!, /لم يتم حجز/);
+assert.equal(created.length, 0);
+assert.ok(tables.disruption_events[0].logs.some((l: string) => l.includes("Alert sent")));
+
+reset();
+let other = await disrupt(1, { language: "en" });
+assert.match(other.aiAlert!, /Nothing has been booked/);
+assert.match(other.aiAlert!, /LH 0631.*without enough checked bags/);
+assert.doesNotMatch(other.aiAlert!, /tap|reply|^\d\./im);
+
+// No replacement flights: the traveler is still told
+reset();
+other = await disrupt(1, { simulateZeroAlternatives: true });
+assert.equal(other.recoveryStatus, "escalation_required");
+assert.equal(whatsappSent[0].text.body, other.aiAlert);
+
+// Minor delays stay silent
+reset();
+other = await disrupt(1, { status: "DELAYED", delayMinutes: 45 });
+assert.equal(other.whatsappAlert, null);
+assert.equal(whatsappSent.length, 0);
+
+// No order and no phone number: nobody to message
+other = await disrupt(1, { orderId: undefined, originIata: "DXB", destinationIata: "LHR" });
+assert.equal(other.whatsappAlert?.sent, false);
+assert.equal(whatsappSent.length, 0);
+
+// A typed number is cleaned up before sending
+await disrupt(1, { orderId: undefined, phoneNumber: "+971 50 000-0002" });
+assert.equal(whatsappSent[0].to, "971500000002");
+
+// WhatsApp refuses or never answers: the options are still ready and saved
+for (const failure of [
+  () => new Response("window closed", { status: 400 }),
+  () => new Promise<Response>(() => {}),
+]) {
+  reset();
+  onWhatsApp = failure;
+  other = await disrupt();
+  assert.equal(other.whatsappAlert?.sent, false);
+  assert.ok(other.whatsappAlert?.reason);
+  assert.equal(other.options.length, 2);
+  assert.equal(tables.disruption_events[0].recovery_status, "options_presented");
+}
+
+// Two clicks at the same moment send one alert, with the table or with memory only
+for (const missing of [false, true]) {
+  reset();
+  alertsTableMissing = missing;
+  const both = await Promise.all([disrupt(), disrupt()]);
+  assert.deepEqual(both.map((e) => e.whatsappAlert!.sent).sort(), [false, true]);
+  assert.ok(both.some((e) => e.whatsappAlert!.repeat));
+  assert.equal(whatsappSent.length, 1);
+  assert.equal((await disrupt()).whatsappAlert?.repeat, true);
+  assert.equal(whatsappSent.length, 1);
+}
+alertsTableMissing = false;
+
+// Real news is still sent: another delay, options found after none, or after the time window
+reset();
+await disrupt(1, { status: "DELAYED", delayMinutes: 150 });
+await disrupt(1, { status: "DELAYED", delayMinutes: 300 });
+await disrupt(1, { simulateZeroAlternatives: true });
+await disrupt();
+assert.equal(whatsappSent.length, 4);
+assert.equal((await disrupt()).whatsappAlert?.repeat, true);
+for (const row of tables.disruption_alerts) {
+  assert.match(row.id, /^[0-9a-f]{64}$/);
+  row.sent_at = new Date(Date.now() - 11 * 60_000).toISOString();
+}
+const later = await Promise.all([disrupt(), disrupt()]);
+assert.equal(later.filter((e) => e.whatsappAlert!.sent).length, 1);
+assert.equal(whatsappSent.length, 5);
+
+// A refused message can be tried again; one with no answer may have arrived, so it cannot
+reset();
+onWhatsApp = () => new Response("down", { status: 500 });
+assert.equal((await disrupt()).whatsappAlert?.repeat, false);
+onWhatsApp = () => new Promise<Response>(() => {});
+assert.equal((await disrupt()).whatsappAlert?.repeat, false);
+onWhatsApp = () => Response.json({ messages: [{ id: "wamid.2" }] });
+assert.equal((await disrupt()).whatsappAlert?.repeat, true);
+
 // A normal confirmation books once and updates the orders table
+reset();
+event = await disrupt();
 let result = await confirm(event.disruptionEventId, "off_a");
 assert.equal(result.code, "REBOOKED");
 assert.equal(result.totalPaid, 300);
