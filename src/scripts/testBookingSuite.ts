@@ -29,9 +29,13 @@ import {
   type OrchestratorDeps,
 } from "../services/conversationOrchestrator.js";
 import {
+  executeConfirmOrderCancellation,
   executeCreateCheckoutLink,
+  executeGetMyBookings,
   executeGetOfferDetails,
+  executeRequestOrderCancellation,
   getMissingPassengerFields,
+  type BookingAgentContext,
   type BookingToolDeps,
   type DuffelOfferLike,
 } from "../tools/bookingTools.js";
@@ -879,15 +883,132 @@ async function testExpressHttpEndToEnd() {
   }
 }
 
+async function testPostBookingSelfService() {
+  const orders: BookedOrder[] = [
+    {
+      id: "ord_local_self_01",
+      duffelOrderId: "ord_duffel_self_01",
+      bookingReferencePNR: "XYZ789",
+      phoneNumber: MOCK_PROFILE_AHMED.phoneNumber,
+      passenger: MOCK_PROFILE_AHMED,
+      flight: structuredClone(MOCK_FLIGHT_1),
+      totalPaid: 460,
+      currency: "USD",
+      status: "confirmed",
+      createdAt: "2026-12-25T10:00:00Z",
+    },
+  ];
+  let confirmCalls = 0;
+
+  const deps: BookingToolDeps = {
+    expirePendingCheckoutSessions: async () => undefined,
+    resolveFlight: async () => ({ status: "unavailable", alternatives: [] }),
+    saveProfile: async (p) => p,
+    getDuffelOfferById: async () => {
+      throw new Error("not needed");
+    },
+    getSavedProfileByPhone: async () => MOCK_PROFILE_AHMED,
+    createCheckoutSession: async (c) => c,
+    upsertSession: async (s) => s,
+    getBookedOrdersByPhone: async (phone) =>
+      orders.filter((o) => o.phoneNumber === phone),
+    updateBookedOrderStatus: async (orderId, status) => {
+      const found = orders.find((o) => o.id === orderId);
+      if (found) found.status = status;
+    },
+    createDuffelOrderCancellation: async (duffelOrderId) => ({
+      id: "ore_cancel_quote_01",
+      order_id: duffelOrderId,
+      refund_amount: "385.00",
+      refund_currency: "USD",
+      refund_to: "balance",
+      expires_at: "2026-12-25T12:15:00Z",
+    }),
+    confirmDuffelOrderCancellation: async (cancellationId) => {
+      confirmCalls++;
+      return {
+        id: cancellationId,
+        order_id: "ord_duffel_self_01",
+        refund_amount: "385.00",
+        refund_currency: "USD",
+        confirmed_at: "2026-12-25T12:01:00Z",
+      };
+    },
+    nowMs: () => NOW_MS,
+    getBaseUrl: () => "https://demo.vercel.app",
+  };
+
+  // 1. Router sends post-booking requests to Agent 2 even with empty lastRankedFlights
+  const emptySession = makeSession({ lastRankedFlights: [], activeAgent: "search_agent" });
+  assert.equal(decideTargetAgent(emptySession, "show my booking"), "booking_agent");
+  assert.equal(decideTargetAgent(emptySession, "cancel my ticket"), "booking_agent");
+  assert.equal(decideTargetAgent(emptySession, "change my flight date"), "booking_agent");
+  assert.equal(decideTargetAgent(emptySession, "اعرض حجزي"), "booking_agent");
+  assert.equal(decideTargetAgent(emptySession, "ألغي حجزي"), "booking_agent");
+
+  // 2. get_my_bookings returns traveler's PNR and fare rules
+  const ctx: BookingAgentContext = {
+    ...makeSession({ lastRankedFlights: [] }),
+    userMessages: ["show my booking"],
+    cancellationQuotedThisTurn: false,
+  };
+  const bookingsRes = await executeGetMyBookings(ctx, deps);
+  assert.equal(bookingsRes.found, true);
+  assert.equal(bookingsRes.bookings[0].bookingReferencePNR, "XYZ789");
+
+  // 3. Step 1 cancellation quote returns refund amount and blocks same-turn confirm
+  const quoteRes = await executeRequestOrderCancellation(
+    { bookingReferencePNR: null },
+    ctx,
+    deps
+  );
+  assert.equal(quoteRes.quoted, true);
+  assert.equal(quoteRes.refundAmount, "385.00");
+  assert.equal(ctx.cancellationQuotedThisTurn, true);
+
+  const sameTurnBlocked = await executeConfirmOrderCancellation(
+    { cancellationId: "ore_cancel_quote_01", bookingReferencePNR: "XYZ789" },
+    ctx,
+    deps
+  );
+  assert.equal(sameTurnBlocked.cancelled, false);
+  assert.equal(confirmCalls, 0, "Must NEVER confirm cancellation in the same turn as quote");
+
+  // 4. Next turn without explicit yes is also blocked
+  ctx.cancellationQuotedThisTurn = false;
+  ctx.userMessages = ["wait, how much is the refund?"];
+  const unconfirmedBlocked = await executeConfirmOrderCancellation(
+    { cancellationId: "ore_cancel_quote_01", bookingReferencePNR: "XYZ789" },
+    ctx,
+    deps
+  );
+  assert.equal(unconfirmedBlocked.cancelled, false);
+  assert.equal(confirmCalls, 0);
+
+  // 5. Next turn with explicit confirmation cancels in Duffel and marks Supabase order cancelled
+  ctx.userMessages = ["yes, confirm cancel"];
+  const confirmed = await executeConfirmOrderCancellation(
+    { cancellationId: "ore_cancel_quote_01", bookingReferencePNR: "XYZ789" },
+    ctx,
+    deps
+  );
+  assert.equal(confirmed.cancelled, true);
+  assert.equal(confirmCalls, 1);
+  assert.equal(orders[0].status, "cancelled");
+
+  console.log("  [PASS] Post-booking self-service (show bookings, 2-step cancellation guardrails, routing).");
+}
+
 async function main() {
   console.log("=== Booking & Safety Gate Verification Suite ===\n");
   testSafetyWallToolIsolation();
   testTwilioHelpers();
   testMetaWhatsAppHelpers();
   await testBookingTools();
+  await testPostBookingSelfService();
   await testMultiTurnSessionOrchestrator();
   await testExpressHttpEndToEnd();
-  console.log("\nAll Booking & Safety Gate tests passed (6/6 suites)!");
+  console.log("\nAll Booking & Safety Gate tests passed (7/7 suites)!");
 }
 
 main().catch((err) => {

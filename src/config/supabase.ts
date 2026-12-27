@@ -433,3 +433,42 @@ export async function getBookedOrderById(
   }
   return data ? mapOrderRow(data) : null;
 }
+
+/**
+ * Fetches a traveler's recent booked orders scoped strictly to their WhatsApp phone number.
+ */
+export async function getBookedOrdersByPhone(
+  phoneNumber: string,
+  limit: number = 5
+): Promise<BookedOrder[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("phone_number", phoneNumber)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error) {
+    throw new Error(`Supabase orders lookup failed: ${error.message}`);
+  }
+  return ((data ?? []) as OrderRow[]).map(mapOrderRow);
+}
+
+/**
+ * Updates the status of a booked order (e.g., confirmed -> cancelled).
+ */
+export async function updateBookedOrderStatus(
+  orderId: string,
+  status: BookedOrder["status"]
+): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from("orders")
+    .update({ status })
+    .eq("id", orderId);
+
+  if (error) {
+    throw new Error(`Supabase order status update failed: ${error.message}`);
+  }
+}

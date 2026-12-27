@@ -64,6 +64,9 @@ const RESET_PATTERN =
 const EXPLICIT_NEW_SEARCH_PATTERN =
   /\b(search again|new search|find another|different flight|refresh (prices|fares|offers)|another date|change destination|fly to|flights? from)\b|(ابحث|بحث جديد|رحلة تانية|رحلة ثانية|رحله ثانيه|تحديث الأسعار|غير الوجهة|شوفلي رحلة|ابي رحلة|أبغى رحلة|عايز طيارة|عاوز طيارة|عايز رحلة)/i;
 
+const POST_BOOKING_MANAGEMENT_PATTERN =
+  /\b(my bookings?|my tickets?|my flights?|my orders?|my pnr|show (my )?(booking|ticket|flight|order|pnr)|cancel (my )?(booking|ticket|flight|order)|change (my )?(flight|date|booking|ticket)|reschedule)\b|(حجزي|حجوزاتي|تذكرتي|تذاكري|رحلتي|رحلاتي|رقم الحجز|اعرض الحجز|شوف حجزي|الغاء الحجز|إلغاء الحجز|الغي الحجز|ألغي الحجز|الغي حجزي|ألغي حجزي|الغي التذكرة|ألغي التذكرة|تعديل الحجز|تغيير موعد|تغيير تاريخ|اغير موعد|أغير موعد|اغير رحلتي|أغير رحلتي)/i;
+
 const BOOKING_SELECTION_PATTERN =
   /^(\s*[12]\s*|[١٢]\s*)$|\b(option|opt|choice|pick|select|book|confirm|checkout|payment|pay|link|pnr|refund|refundable|cancel|cancellation|change fee|fare rules?|proceed|take (it|option|number|the first|the second)|first one|second one|off_[a-z0-9]+)\b|(الخيار|خيار|الأول|الاول|الأولى|الاولى|الثاني|الثانى|الثانية|التانية|احجز|تأكيد|تاكيد|رابط|الدفع|شروط|استرجاع|إلغاء|الغاء|تغيير|رسوم التغيير|ابغى 1|أبغى 1|ابغى 2|أبغى 2|ابي 1|ابي 2|عايز 1|عايز 2|اختار)/i;
 
@@ -77,6 +80,11 @@ export function decideTargetAgent(
 ): "search_agent" | "booking_agent" {
   const text = userMessage.trim();
   const hasRankedFlights = session.lastRankedFlights.length > 0;
+
+  // Post-booking self-service (show booking, cancel ticket, change date) always goes to Agent 2
+  if (POST_BOOKING_MANAGEMENT_PATTERN.test(text)) {
+    return "booking_agent";
+  }
 
   // Explicit request for a fresh search or route change always routes back to Agent 1
   if (EXPLICIT_NEW_SEARCH_PATTERN.test(text)) {
@@ -94,11 +102,11 @@ export function decideTargetAgent(
     if (mentionsKnownFlight || BOOKING_SELECTION_PATTERN.test(text)) {
       return "booking_agent";
     }
+  }
 
-    // Preserve active Agent 2 handoff context across follow-up booking turns
-    if (session.activeAgent === "booking_agent") {
-      return "booking_agent";
-    }
+  // Preserve active Agent 2 handoff context across follow-up turns (including cancellation confirmations)
+  if (session.activeAgent === "booking_agent") {
+    return "booking_agent";
   }
 
   return "search_agent";

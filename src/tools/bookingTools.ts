@@ -2,13 +2,19 @@
 import crypto from "node:crypto";
 import { tool, type RunContext } from "@openai/agents";
 import { z } from "zod";
-import { getDuffelErrorInfo, getDuffelOfferById } from "../config/duffel.js";
+import {
+  getDuffelClient,
+  getDuffelErrorInfo,
+  getDuffelOfferById,
+} from "../config/duffel.js";
 import {
   createCheckoutSession,
   expirePendingCheckoutSessions,
+  getBookedOrdersByPhone,
   getSavedProfileByPhone,
   inferGenderFromTitle,
   saveProfile,
+  updateBookedOrderStatus,
   upsertSession,
 } from "../config/supabase.js";
 import {
@@ -24,6 +30,7 @@ import {
 import { selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
+  BookedOrder,
   CheckoutSession,
   RankedFlight,
   SavedProfile,
@@ -42,6 +49,9 @@ export const BOOKING_AGENT_TOOL_NAMES = [
   "create_checkout_link",
   "save_traveler_details",
   "return_to_search",
+  "get_my_bookings",
+  "request_order_cancellation",
+  "confirm_order_cancellation",
 ] as const;
 
 /**
@@ -51,6 +61,7 @@ export interface BookingAgentContext extends AgentSessionState {
   userMessages?: string[];
   priceChangedThisTurn?: boolean; // The traveler has not seen the new price yet
   detailsSavedThisTurn?: boolean; // The traveler has not checked them yet
+  cancellationQuotedThisTurn?: boolean; // The traveler has not seen the refund quote yet
   returnToSearch?: boolean;
 }
 
@@ -76,6 +87,16 @@ export interface DuffelOfferLike extends BaggageOffer {
   };
 }
 
+export interface DuffelCancellationQuoteLike {
+  id: string;
+  order_id: string;
+  refund_amount: string | null;
+  refund_currency: string | null;
+  refund_to?: string;
+  expires_at?: string;
+  confirmed_at?: string | null;
+}
+
 export interface BookingToolDeps {
   expirePendingCheckoutSessions: (phoneNumber: string) => Promise<void>;
   resolveFlight: (flight: RankedFlight, criteria: SearchCriteria) => Promise<SelectionResult>;
@@ -84,6 +105,10 @@ export interface BookingToolDeps {
   getSavedProfileByPhone: (phoneNumber: string) => Promise<SavedProfile | null>;
   createCheckoutSession: (checkout: CheckoutSession) => Promise<CheckoutSession>;
   upsertSession: (session: AgentSessionState) => Promise<AgentSessionState>;
+  getBookedOrdersByPhone?: (phoneNumber: string, limit?: number) => Promise<BookedOrder[]>;
+  updateBookedOrderStatus?: (orderId: string, status: BookedOrder["status"]) => Promise<void>;
+  createDuffelOrderCancellation?: (duffelOrderId: string) => Promise<DuffelCancellationQuoteLike>;
+  confirmDuffelOrderCancellation?: (cancellationId: string) => Promise<DuffelCancellationQuoteLike>;
   nowMs: () => number;
   getBaseUrl: () => string;
 }
@@ -97,6 +122,34 @@ const defaultDeps: BookingToolDeps = {
   getSavedProfileByPhone,
   createCheckoutSession,
   upsertSession,
+  getBookedOrdersByPhone,
+  updateBookedOrderStatus,
+  createDuffelOrderCancellation: async (duffelOrderId: string) => {
+    const res = await getDuffelClient().orderCancellations.create({
+      order_id: duffelOrderId,
+    });
+    return {
+      id: res.data.id,
+      order_id: res.data.order_id,
+      refund_amount: res.data.refund_amount,
+      refund_currency: res.data.refund_currency,
+      refund_to: res.data.refund_to,
+      expires_at: res.data.expires_at,
+      confirmed_at: res.data.confirmed_at,
+    };
+  },
+  confirmDuffelOrderCancellation: async (cancellationId: string) => {
+    const res = await getDuffelClient().orderCancellations.confirm(cancellationId);
+    return {
+      id: res.data.id,
+      order_id: res.data.order_id,
+      refund_amount: res.data.refund_amount,
+      refund_currency: res.data.refund_currency,
+      refund_to: res.data.refund_to,
+      expires_at: res.data.expires_at,
+      confirmed_at: res.data.confirmed_at,
+    };
+  },
   nowMs: () => Date.now(),
   getBaseUrl: () =>
     (process.env.BASE_URL?.trim() || "http://localhost:3000").replace(/\/+$/, ""),
@@ -669,6 +722,213 @@ export async function executeSaveTravelerDetails(
   };
 }
 
+const requestOrderCancellationParams = z.object({
+  bookingReferencePNR: z
+    .string()
+    .nullable()
+    .describe(
+      "Optional 6-character airline PNR to cancel; pass null to use the traveler's most recent confirmed booking."
+    ),
+});
+
+const confirmOrderCancellationParams = z.object({
+  cancellationId: z
+    .string()
+    .min(1)
+    .describe("Exact Duffel cancellation quote ID (ore_...) returned by request_order_cancellation."),
+  bookingReferencePNR: z
+    .string()
+    .min(1)
+    .describe("Exact 6-character airline PNR being cancelled."),
+});
+
+const EXPLICIT_CANCEL_CONFIRM_PATTERN =
+  /\b(yes|yeah|yep|confirm|confirmed|proceed|go ahead|cancel it|cancel now|do it|sure|ok|okay)\b|(نعم|أيوة|ايوه|أيوه|ايه|أكيد|اكيد|تمام|موافق|تأكيد|تاكيد|ألغ|الغ|إلغاء|الغاء|احذف)/i;
+
+export async function executeGetMyBookings(
+  session: BookingAgentContext | undefined,
+  deps: BookingToolDeps = defaultDeps
+) {
+  if (!session?.phoneNumber) {
+    return {
+      found: false,
+      bookings: [],
+      message: "No active traveler phone number in session.",
+    };
+  }
+
+  const fetchOrders = deps.getBookedOrdersByPhone ?? defaultDeps.getBookedOrdersByPhone!;
+  const orders = await fetchOrders(session.phoneNumber, 5);
+
+  return {
+    found: orders.length > 0,
+    count: orders.length,
+    bookings: orders.map((o) => ({
+      orderId: o.id,
+      duffelOrderId: o.duffelOrderId,
+      bookingReferencePNR: o.bookingReferencePNR,
+      status: o.status,
+      travelerName: `${o.passenger.givenName} ${o.passenger.familyName}`,
+      airlineName: o.flight.airlineName,
+      flightNumber: o.flight.flightNumber,
+      originIata: o.flight.originIata,
+      destinationIata: o.flight.destinationIata,
+      departureTime: o.flight.departureTime,
+      arrivalTime: o.flight.arrivalTime,
+      returnFlight: o.flight.returnFlight ?? null,
+      totalPaid: o.totalPaid,
+      currency: o.currency,
+      fareRules: o.flight.fareRules,
+      bookedAt: o.createdAt,
+    })),
+  };
+}
+
+export async function executeRequestOrderCancellation(
+  input: { bookingReferencePNR: string | null },
+  session: BookingAgentContext | undefined,
+  deps: BookingToolDeps = defaultDeps
+) {
+  if (!session?.phoneNumber) {
+    return { quoted: false, error: "Active session is required." };
+  }
+
+  const fetchOrders = deps.getBookedOrdersByPhone ?? defaultDeps.getBookedOrdersByPhone!;
+  const createCancellation =
+    deps.createDuffelOrderCancellation ?? defaultDeps.createDuffelOrderCancellation!;
+
+  const orders = await fetchOrders(session.phoneNumber, 10);
+  const pnrQuery = input.bookingReferencePNR?.trim().toUpperCase() || null;
+
+  const target = pnrQuery
+    ? orders.find((o) => o.bookingReferencePNR.toUpperCase() === pnrQuery)
+    : orders.find((o) => o.status === "confirmed");
+
+  if (!target) {
+    return {
+      quoted: false,
+      error: pnrQuery
+        ? `No booking with PNR ${pnrQuery} was found for your WhatsApp number.`
+        : "You have no active confirmed bookings to cancel.",
+    };
+  }
+
+  if (target.status === "cancelled") {
+    return {
+      quoted: false,
+      alreadyCancelled: true,
+      bookingReferencePNR: target.bookingReferencePNR,
+      error: `Booking ${target.bookingReferencePNR} is already cancelled.`,
+    };
+  }
+
+  try {
+    const quote = await createCancellation(target.duffelOrderId);
+    session.cancellationQuotedThisTurn = true;
+    return {
+      quoted: true,
+      cancellationId: quote.id,
+      bookingReferencePNR: target.bookingReferencePNR,
+      duffelOrderId: target.duffelOrderId,
+      airlineName: target.flight.airlineName,
+      flightNumber: target.flight.flightNumber,
+      route: `${target.flight.originIata} -> ${target.flight.destinationIata}`,
+      departureTime: target.flight.departureTime,
+      totalPaid: target.totalPaid,
+      currency: target.currency,
+      refundAmount: quote.refund_amount ?? "0.00",
+      refundCurrency: quote.refund_currency ?? target.currency,
+      refundTo: quote.refund_to ?? "original_form_of_payment",
+      expiresAt: quote.expires_at ?? null,
+      message:
+        "NOT CANCELLED YET. Show the exact PNR and refundAmount to the traveler and ask for explicit confirmation before calling confirm_order_cancellation on their next reply.",
+    };
+  } catch (err) {
+    const info = getDuffelErrorInfo(err);
+    return {
+      quoted: false,
+      bookingReferencePNR: target.bookingReferencePNR,
+      error: `Duffel could not generate a cancellation quote for ${target.bookingReferencePNR}: ${info.message}`,
+    };
+  }
+}
+
+export async function executeConfirmOrderCancellation(
+  input: { cancellationId: string; bookingReferencePNR: string },
+  session: BookingAgentContext | undefined,
+  deps: BookingToolDeps = defaultDeps
+) {
+  if (!session?.phoneNumber) {
+    return { cancelled: false, error: "Active session is required." };
+  }
+
+  // Hard Safety Guard 1: Never quote and confirm in the same turn without showing the refund amount first
+  if (session.cancellationQuotedThisTurn) {
+    return {
+      cancelled: false,
+      error:
+        "Show the cancellation refund quote first and wait for the traveler's explicit confirmation on their next message.",
+    };
+  }
+
+  // Hard Safety Guard 2: Latest message from the traveler must clearly confirm cancellation
+  const latestMessage = session.userMessages?.[0] ?? "";
+  if (!EXPLICIT_CANCEL_CONFIRM_PATTERN.test(latestMessage)) {
+    return {
+      cancelled: false,
+      error:
+        "Explicit confirmation from the traveler (e.g. 'yes, cancel it' / 'نعم، ألغِ الحجز') is required before cancelling.",
+    };
+  }
+
+  const fetchOrders = deps.getBookedOrdersByPhone ?? defaultDeps.getBookedOrdersByPhone!;
+  const confirmCancellation =
+    deps.confirmDuffelOrderCancellation ?? defaultDeps.confirmDuffelOrderCancellation!;
+  const updateStatus =
+    deps.updateBookedOrderStatus ?? defaultDeps.updateBookedOrderStatus!;
+
+  const pnr = input.bookingReferencePNR.trim().toUpperCase();
+  const orders = await fetchOrders(session.phoneNumber, 10);
+  const target = orders.find((o) => o.bookingReferencePNR.toUpperCase() === pnr);
+
+  if (!target) {
+    return {
+      cancelled: false,
+      error: `Booking ${pnr} was not found under your WhatsApp number.`,
+    };
+  }
+
+  if (target.status === "cancelled") {
+    return {
+      cancelled: false,
+      alreadyCancelled: true,
+      bookingReferencePNR: pnr,
+      error: `Booking ${pnr} is already cancelled.`,
+    };
+  }
+
+  try {
+    const confirmed = await confirmCancellation(input.cancellationId.trim());
+    await updateStatus(target.id, "cancelled");
+    return {
+      cancelled: true,
+      bookingReferencePNR: target.bookingReferencePNR,
+      duffelOrderId: target.duffelOrderId,
+      cancellationId: confirmed.id,
+      refundAmount: confirmed.refund_amount ?? "0.00",
+      refundCurrency: confirmed.refund_currency ?? target.currency,
+      confirmedAt: confirmed.confirmed_at ?? new Date(deps.nowMs()).toISOString(),
+    };
+  } catch (err) {
+    const info = getDuffelErrorInfo(err);
+    return {
+      cancelled: false,
+      bookingReferencePNR: target.bookingReferencePNR,
+      error: `Duffel cancellation failed: ${info.message}`,
+    };
+  }
+}
+
 /**
  * Factory allowing dependency injection in automated unit/eval tests while exporting
  * default production tool instances for Agent 2.
@@ -712,11 +972,41 @@ export function createBookingTools(deps: BookingToolDeps = defaultDeps) {
     },
   });
 
+  const getMyBookingsTool = tool({
+    name: "get_my_bookings",
+    description:
+      "Retrieve the current traveler's confirmed and past flight bookings (PNR, flight details, total paid, status, and airline refund/change rules) from Supabase.",
+    parameters: z.object({}),
+    execute: async (_input, runContext?: RunContext<BookingAgentContext>) =>
+      executeGetMyBookings(runContext?.context, deps),
+  });
+
+  const requestOrderCancellationTool = tool({
+    name: "request_order_cancellation",
+    description:
+      "Request a live Duffel cancellation refund quote for one of the traveler's confirmed bookings. Does NOT cancel the ticket yet; always show the quote and wait for explicit confirmation.",
+    parameters: requestOrderCancellationParams,
+    execute: async (input, runContext?: RunContext<BookingAgentContext>) =>
+      executeRequestOrderCancellation(input, runContext?.context, deps),
+  });
+
+  const confirmOrderCancellationTool = tool({
+    name: "confirm_order_cancellation",
+    description:
+      "Confirm and finalize a pending Duffel order cancellation ONLY after the traveler has seen the refund quote and explicitly replied yes to cancel.",
+    parameters: confirmOrderCancellationParams,
+    execute: async (input, runContext?: RunContext<BookingAgentContext>) =>
+      executeConfirmOrderCancellation(input, runContext?.context, deps),
+  });
+
   return {
     getOfferDetailsTool,
     createCheckoutLinkTool,
     saveTravelerDetailsTool,
     returnToSearchTool,
+    getMyBookingsTool,
+    requestOrderCancellationTool,
+    confirmOrderCancellationTool,
   };
 }
 
@@ -725,3 +1015,6 @@ export const getOfferDetailsTool = defaultTools.getOfferDetailsTool;
 export const createCheckoutLinkTool = defaultTools.createCheckoutLinkTool;
 export const saveTravelerDetailsTool = defaultTools.saveTravelerDetailsTool;
 export const returnToSearchTool = defaultTools.returnToSearchTool;
+export const getMyBookingsTool = defaultTools.getMyBookingsTool;
+export const requestOrderCancellationTool = defaultTools.requestOrderCancellationTool;
+export const confirmOrderCancellationTool = defaultTools.confirmOrderCancellationTool;
