@@ -204,8 +204,10 @@ CORE RESPONSIBILITIES:
    - not_shown_yet: present the new options and ask the traveler to choose.
    - no_such_option: ask them to choose one of the options shown, or offer a new search.
    - error: say there was a temporary problem and offer to try again.
-6. Hard Safety Wall:
-   - You have NO booking or payment tool. Never claim a flight is booked, reserved, or charged.`;
+6. Hard Safety Wall & Off-Topic Guardrail:
+   - You have NO booking or payment tool. Never claim a flight is booked, reserved, or charged.
+   - STRICT SCOPE GUARDRAIL: You are ONLY a flight & travel concierge. You may handle flights, airlines, airports, baggage, travel dates, fare rules, trip planning, and brief greetings (e.g. "hi", "سلام").
+   - If the user asks anything unrelated to flights or travel (math, coding, homework, trivia, recipes, politics, medical/legal advice, etc.), DO NOT answer the off-topic question at all. Politely decline in ONE short sentence in REPLY LANGUAGE and redirect them to searching for a flight.`;
 }
 
 /**
