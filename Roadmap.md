@@ -30,7 +30,7 @@ To pass Round 1 filtering, our submission must prove **true agentic autonomy and
 
 * **No Live Hotel / eSIM APIs:** Show a single post-PNR upsell message illustrating the Phase 2 cross-sell flow.
 
-* **No Login or Passport Upload Forms:** Use 2 pre-seeded traveler profiles in Supabase.
+* **No Login or Passport Upload Forms:** New travelers give their details in chat, and 2 traveler profiles are pre-seeded in Supabase for the demo.
 
 * **No Real Payment Processor:** Use the hosted 3DS-simulated confirmation page triggering Duffel Sandbox `POST /air/orders`.
 
@@ -95,7 +95,7 @@ flight-concierge-agent/
     │   └── disruptionAgent.ts    # [M3] Agent 3: Proactive delay/cancellation recovery
     ├── tools/
     │   ├── searchTools.ts        # [M1] get_saved_profile, search_true_cost_flights
-    │   ├── bookingTools.ts       # [M2] get_offer_details, create_checkout_link
+    │   ├── bookingTools.ts       # [M2] get_offer_details, create_checkout_link, save_traveler_details, return_to_search
     │   └── disruptionTools.ts    # [M3] get_order_details, search_backup_flights, send_whatsapp_alert
     ├── services/
     │   ├── trueCostRanker.ts          # [M1] Deterministic True-Cost calculator
@@ -186,7 +186,7 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 | Member | Agent Owned | Code & Integrations Owned | Evals, Product & Pitch Share | 
 | ----- | ----- | ----- | ----- | 
 | **Ahmed**  *(Search & Data Lead)* | **Agent 1 (`searchAgent.ts`)**  EN & Gulf Arabic slot-filling and scannable Top-3 results | • `config/duffel.ts` & `config/supabase.ts`  • `services/trueCostRanker.ts`  • `tools/searchTools.ts` (`get_saved_profile`, `search_true_cost_flights`) | • 7 eval cases (Gulf Arabic slang & True-Cost math)  • Verifies technical architecture slides | 
-| **Shahd**  *(Booking & Safety Lead)* | **Agent 2 (`bookingAgent.ts`)**  Handoff from Agent 1, fare rule summary & checkout link delivery | • `routes/whatsappWebhook.ts`, `config/metaWhatsapp.ts`, `config/twilio.ts` & `config/whatsapp.ts`  • `tools/bookingTools.ts` (`get_offer_details`, `create_checkout_link`)  • `services/sessionHistory.ts` & `services/conversationOrchestrator.ts`  • `public/checkout.html`, `routes/checkoutRoutes.ts`, `server.ts`, `api/index.js`, `vercel.json`, `render.yaml`  • `supabase/agent2_session_history_migration.sql` & `supabase/rls_hardening_migration.sql` | • 7 eval cases (`BK-01`–`BK-07`: expired offers, missing info, EN/AR safety-wall bypass — **7/7 = 100% live Gemini pass**)  • `6/6` booking & HTTP integration test suites passing  • Records live WhatsApp booking demo clip | 
+| **Shahd**  *(Booking & Safety Lead)* | **Agent 2 (`bookingAgent.ts`)**  Handoff from Agent 1, fare rule summary, missing traveler details & checkout link delivery. Asks in chat only for the details that are missing (title, full name, date of birth, email, and passport if the flight needs it), saves them, and asks the traveler to confirm them before checkout | • `routes/whatsappWebhook.ts`, `config/metaWhatsapp.ts`, `config/twilio.ts` & `config/whatsapp.ts`  • `tools/bookingTools.ts` (`get_offer_details`, `create_checkout_link`, `save_traveler_details`, `return_to_search`)  • `services/sessionHistory.ts` & `services/conversationOrchestrator.ts`  • `public/checkout.html`, `routes/checkoutRoutes.ts`, `server.ts`, `api/index.js`, `vercel.json`, `render.yaml`  • `supabase/agent2_session_history_migration.sql` & `supabase/rls_hardening_migration.sql` | • 7 eval cases (`BK-01`–`BK-07`: expired offers, missing info, EN/AR safety-wall bypass — **7/7 = 100% live Gemini pass**)  • `6/6` booking & HTTP integration test suites passing  • Records live WhatsApp booking demo clip | 
 | **David**  *(Autonomy & Product Lead)* | **Agent 3 (`disruptionAgent.ts`)**  Event-driven delay evaluation & proactive bilingual alerts | • `public/simulator.html` & `routes/disruptionRoutes.ts`  • `tools/disruptionTools.ts` (`get_order_details`, `search_backup_flights`, `send_whatsapp_alert`)  • Rebook confirmation handler | • 6 eval cases (disruption & recovery flows)  • Fixes BRD unit economics, builds Figma Phase 2 iOS screens & edits 2.5-min demo video | 
 
 ### Day-by-Day Checklist per Member
