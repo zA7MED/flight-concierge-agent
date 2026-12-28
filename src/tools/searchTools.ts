@@ -166,6 +166,7 @@ const searchFlightsParams = z.object({
     .describe("Preferred departure window if mentioned, otherwise null."),
   ...tripQuotes,
   returnTripQuote: quote("'ذهاب وعودة' or 'return on Sunday'"),
+  returnDateQuote: quote("'Sunday', '1 February' or 'for a week' (when they come back)"),
 });
 
 /**
@@ -177,6 +178,7 @@ export const askTripDetailsTool = tool({
     "Ask the traveler for every trip detail they have not given yet, in one message. The message is sent for you.",
   parameters: z.object({
     ...tripQuotes,
+    returnTripQuote: quote("'ذهاب وعودة' or 'and come back'"),
     returnDateMissing: z
       .boolean()
       .describe("True only if the traveler asked for a return flight without giving its date."),
@@ -185,7 +187,7 @@ export const askTripDetailsTool = tool({
   execute: async (input, runContext?: RunContext<SearchAgentContext>) => {
     const context = runContext?.context;
     const missing = findMissingTripDetails(
-      getTripWords(input),
+      { ...getTripWords(input), returnTrip: input.returnTripQuote, returnDate: null },
       input.returnDateMissing,
       context?.userMessages ?? [],
       context?.askedTripDetails ?? []
@@ -247,7 +249,11 @@ export const searchTrueCostFlightsTool = tool({
     const context = runContext?.context;
     const missing = findUnsupportedDetails(
       criteria,
-      { ...getTripWords(input), returnTrip: input.returnTripQuote },
+      {
+        ...getTripWords(input),
+        returnTrip: input.returnTripQuote,
+        returnDate: input.returnDateQuote,
+      },
       context?.userMessages ?? [],
       context?.lastSearchCriteria ?? null,
       context?.askedTripDetails ?? []
@@ -257,7 +263,7 @@ export const searchTrueCostFlightsTool = tool({
         status: "details_not_given",
         missing,
         instruction:
-          "No search was run. If the traveler did say these details, call again with their exact words. If they did not mention a return, call again with returnDate null. Otherwise call ask_trip_details; never guess them.",
+          "No search was run. If the traveler did say these details, call again with their exact words. If they did not mention a return, call again with returnDate null. If they want a return but gave no date, call ask_trip_details with returnDateMissing true. Otherwise call ask_trip_details; never guess them.",
       };
     }
 

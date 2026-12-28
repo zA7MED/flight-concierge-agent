@@ -11,6 +11,7 @@ export interface TravelerWords {
   destination: string | null;
   departureDate: string | null;
   returnTrip: string | null;
+  returnDate: string | null;
   checkedBags: string | null;
   preferredTime: string | null;
 }
@@ -43,6 +44,27 @@ function isQuoted(quote: string | null, userMessages: string[]): boolean {
   );
 }
 
+// Asking to come back is not the same as saying when
+const RETURN_WORDS = new Set(
+  normalize(
+    "return returning back come round trip roundtrip two way date and then ذهاب وعودة عودة العودة إياب واياب رايح جاي راد روحة وردة رجعة الرجعة ارجع وارجع راجع تاريخ و"
+  ).split(" ")
+);
+
+/** True if the traveler said when they come back, e.g. "Sunday", "1 February" or "for a week". */
+function saidReturnDate(words: TravelerWords, userMessages: string[]): boolean {
+  const { returnDate, departureDate } = words;
+  // One quote may hold both dates ("25 to 30 January"), but not the departure date alone
+  const isDepartureOnly =
+    normalize(returnDate ?? "") === normalize(departureDate ?? "") &&
+    (returnDate?.match(/\p{Nd}+/gu)?.length ?? 0) < 2;
+  return (
+    isQuoted(returnDate, userMessages) &&
+    !isDepartureOnly &&
+    meaningfulWords(returnDate).some((word) => !RETURN_WORDS.has(word))
+  );
+}
+
 /** True if both quotes name the same place, e.g. "دبي" or "ابي رحلة لدبي" and "لدبي". */
 function isSamePlace(origin: string | null, destination: string | null): boolean {
   const from = meaningfulWords(origin).join(" ");
@@ -55,11 +77,16 @@ function isSamePlace(origin: string | null, destination: string | null): boolean
  * they are asked for only once.
  */
 export function findMissingTripDetails(
-  words: Omit<TravelerWords, "returnTrip">,
+  words: TravelerWords,
   returnDateMissing: boolean,
   userMessages: string[],
   alreadyAsked: readonly TripDetail[]
 ): TripDetail[] {
+  // Trips are one-way unless the traveler's own words ask for a return
+  const { returnTrip, returnDate: _returnDate, ...otherWords } = words;
+  const askedForReturn =
+    isQuoted(returnTrip, userMessages) &&
+    !Object.values(otherWords).some((quote) => normalize(quote ?? "") === normalize(returnTrip ?? ""));
   const missing: TripDetail[] = [];
   if (
     !isQuoted(words.origin, userMessages) ||
@@ -69,7 +96,7 @@ export function findMissingTripDetails(
   }
   if (!isQuoted(words.destination, userMessages)) missing.push("destination");
   if (!isQuoted(words.departureDate, userMessages)) missing.push("departureDate");
-  else if (returnDateMissing) missing.push("returnDate");
+  else if (returnDateMissing && askedForReturn) missing.push("returnDate");
   for (const detail of ["checkedBags", "preferredTime"] as const) {
     if (!isQuoted(words[detail], userMessages) && !alreadyAsked.includes(detail)) {
       missing.push(detail);
@@ -114,6 +141,12 @@ export function findUnsupportedDetails(
     !(sameRoute && previous?.returnDate)
   ) {
     unsupported.push("returnTrip");
+  } else if (
+    criteria.returnDate &&
+    !saidReturnDate(words, userMessages) &&
+    !(sameRoute && previous?.returnDate === criteria.returnDate)
+  ) {
+    unsupported.push("returnDate");
   }
   for (const detail of ["checkedBags", "preferredTime"] as const) {
     if (!sameRoute && !wasSaid(words[detail]) && !alreadyAsked.includes(detail)) {

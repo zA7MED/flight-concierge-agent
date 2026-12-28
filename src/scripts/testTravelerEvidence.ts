@@ -19,6 +19,7 @@ const words = (overrides: Partial<TravelerWords> = {}): TravelerWords => ({
   destination: "لدبي",
   departureDate: "بكرة",
   returnTrip: null,
+  returnDate: null,
   checkedBags: "شنطة",
   preferredTime: "الصبح",
   ...overrides,
@@ -73,7 +74,26 @@ assert.deepEqual(
   findUnsupportedDetails(roundTrip, words(english), stated.slice(0, 1), null), ["returnTrip"]
 );
 assert.deepEqual(
-  findUnsupportedDetails(roundTrip, words({ ...english, returnTrip: "back on Sunday" }), stated, null), []
+  findUnsupportedDetails(roundTrip, words({ ...english, returnTrip: "back on Sunday", returnDate: "Sunday" }), stated, null), []
+);
+// Wanting to come back does not give a date, and neither does the departure date
+for (const returnDate of [null, "come back", "tomorrow", "19 February"]) {
+  assert.deepEqual(
+    findUnsupportedDetails(
+      roundTrip, words({ ...english, returnTrip: "come back", returnDate }), ["Riyadh to Dubai tomorrow and come back"], null
+    ),
+    ["returnDate"]
+  );
+}
+const both = { ...english, departureDate: "25 to 30 January", checkedBags: "a bag", preferredTime: "any time" };
+assert.deepEqual(
+  findUnsupportedDetails(
+    roundTrip,
+    words({ ...both, returnTrip: "round trip", returnDate: "25 to 30 January" }),
+    ["Riyadh to Dubai round trip 25 to 30 January, a bag, any time"],
+    null
+  ),
+  []
 );
 
 // "Make it Friday" can reuse the previous route, but not a different one
@@ -103,8 +123,17 @@ assert.deepEqual(findMissingTripDetails(nothing, false, ["hello"], []), [
 assert.deepEqual(findMissingTripDetails(nothing, false, ["hello"], ["checkedBags", "preferredTime"]), [
   "origin", "destination", "departureDate",
 ]);
-assert.deepEqual(findMissingTripDetails(noBags, true, route, ["checkedBags"]), [
-  "returnDate", "preferredTime",
-]);
+// The return date is asked for only if the traveler's own words ask for a return
+const withReturn = { ...noBags, returnTrip: "ذهاب وعودة" };
+assert.deepEqual(
+  findMissingTripDetails(withReturn, true, ["من الرياض لدبي بكرة ذهاب وعودة"], ["checkedBags"]),
+  ["returnDate", "preferredTime"]
+);
+for (const returnTrip of [null, "null", "ذهاب وعودة", "بكرة"]) {
+  assert.deepEqual(
+    findMissingTripDetails({ ...noBags, returnTrip }, true, route, ["checkedBags", "preferredTime"]),
+    []
+  );
+}
 
 console.log("All traveler evidence tests passed.");

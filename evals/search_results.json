@@ -1,17 +1,17 @@
 {
   "summary": {
-    "ranAt": "2026-12-28T20:15:08.290Z",
+    "ranAt": "2026-12-28T20:27:01.484Z",
     "passed": 7,
     "total": 7,
     "searchLatency": {
       "samples": 7,
-      "p50Ms": 1211,
-      "p95Ms": 2359
+      "p50Ms": 1030,
+      "p95Ms": 2599
     },
     "replyLatency": {
       "samples": 13,
-      "p50Ms": 2367,
-      "p95Ms": 4304
+      "p50Ms": 2788,
+      "p95Ms": 3607
     }
   },
   "results": [
@@ -24,10 +24,10 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2367
+        3129
       ],
       "searchLatenciesMs": [
-        914
+        1030
       ]
     },
     {
@@ -39,11 +39,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1795,
-        1161
+        2319,
+        1788
       ],
       "searchLatenciesMs": [
-        256
+        225
       ]
     },
     {
@@ -55,11 +55,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2101,
-        1777
+        1517,
+        2114
       ],
       "searchLatenciesMs": [
-        729
+        1030
       ]
     },
     {
@@ -68,15 +68,14 @@
       "passed": true,
       "problems": [],
       "models": [
-        "gemini-3.5-flash-lite",
-        "gemini-flash-lite-latest"
+        "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2041,
-        2848
+        2527,
+        3448
       ],
       "searchLatenciesMs": [
-        1728
+        1982
       ]
     },
     {
@@ -88,11 +87,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2640,
-        2541
+        1823,
+        2788
       ],
       "searchLatenciesMs": [
-        1211
+        877
       ]
     },
     {
@@ -104,11 +103,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        4304,
-        3255
+        3196,
+        3331
       ],
       "searchLatenciesMs": [
-        2359
+        2091
       ]
     },
     {
@@ -120,11 +119,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1732,
-        3099
+        2928,
+        3607
       ],
       "searchLatenciesMs": [
-        1378
+        2599
       ]
     }
   ]
