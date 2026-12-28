@@ -46,6 +46,7 @@ import type {
   RankedFlight,
   SavedProfile,
 } from "../types.js";
+import { GeminiLimitError } from "../services/geminiFallback.js";
 import { createMemoryInboxStore, createMessageInbox } from "../services/messageInbox.js";
 
 const NOW_MS = Date.parse("2026-12-25T12:00:00Z");
@@ -506,17 +507,21 @@ async function testExpressHttpEndToEnd() {
   };
 
   let rejectSignature = false;
+  let geminiLimit: GeminiLimitError | null = null;
   const asyncOutboundMessages: Array<{ to: string; body: string }> = [];
   const metaOutboundMessages: Array<{ to: string; body: string }> = [];
   const typingShownFor: string[] = [];
 
   const whatsappDeps: WhatsAppWebhookDeps = {
-    handleMessage: async (_from, msg) => ({
-      reply: `Mock agent reply to: ${msg}`,
-      routedAgent: "booking_agent",
-      session: sessionState,
-      latencyMs: 25,
-    }),
+    handleMessage: async (_from, msg) => {
+      if (geminiLimit) throw geminiLimit;
+      return {
+        reply: `Mock agent reply to: ${msg}`,
+        routedAgent: "booking_agent",
+        session: sessionState,
+        latencyMs: 25,
+      };
+    },
     sendOutbound: async (to, body) => {
       asyncOutboundMessages.push({ to, body });
       return { sent: true, to, messageSid: "SM_mock_001" };
@@ -594,6 +599,22 @@ async function testExpressHttpEndToEnd() {
     assert.equal(healthRes.status, 200);
     const healthJson = (await healthRes.json()) as { status: string };
     assert.equal(healthJson.status, "healthy");
+
+    // Gemini's limits: the traveler is told to wait, in their own language
+    for (const [daily, body, expected] of [
+      [false, "Hello", /I am busy right now\. Wait a minute/],
+      [false, "مرحبا", /أنا مشغول الآن/],
+      [true, "Hello", /as many messages as I can today/],
+    ] as const) {
+      geminiLimit = new GeminiLimitError(daily, null);
+      const res = await fetch(`${base}/webhook/whatsapp?mode=sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ From: "whatsapp:+971500000001", Body: body, MessageSid: `SM_limit_${daily}_${body.length}` }),
+      });
+      assert.match(await res.text(), expected);
+    }
+    geminiLimit = null;
 
     // 2. WhatsApp webhook (sync TwiML)
     const waSync = await fetch(`${base}/webhook/whatsapp?mode=sync`, {

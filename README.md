@@ -61,6 +61,7 @@ npm run typecheck
 npm run test:evidence
 npm run test:chat
 npm run test:webchat
+npm run test:limits
 npm run test:reply
 npm run test:safety
 npm run test:booking

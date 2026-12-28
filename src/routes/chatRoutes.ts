@@ -6,6 +6,7 @@ import { runDisruptionAgent } from "../agents/disruptionAgent.js";
 import { getBookedOrdersByPhone, getOrCreateSession } from "../config/supabase.js";
 import { createWebChatId, isWebChatEnabled, isWebChatId } from "../config/webChat.js";
 import { handleIncomingUserMessage } from "../services/conversationOrchestrator.js";
+import { GeminiLimitError } from "../services/geminiFallback.js";
 import {
   allowWebChatMessage,
   deleteWebChat,
@@ -83,6 +84,10 @@ export function createChatRouter(deps: ChatRouteDeps = defaultDeps): Router {
     (req: Request, res: Response) => {
       action(req, res).catch((err) => {
         console.error(`[WebChat] ${err instanceof Error ? err.message : String(err)}`);
+        if (err instanceof GeminiLimitError) {
+          res.status(503).json({ error: err.daily ? "daily_limit" : "busy" });
+          return;
+        }
         res.status(500).json({ error: "failed" });
       });
     };

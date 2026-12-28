@@ -6,10 +6,7 @@ import {
   type AgentInputItem,
   type Tool,
 } from "@openai/agents";
-import {
-  getGeminiModel,
-  getGeminiModelCandidates,
-} from "../config/llm.js";
+import { getGeminiModel } from "../config/llm.js";
 import { getOrCreateSession, upsertSession } from "../config/supabase.js";
 import {
   BOOKING_AGENT_TOOL_NAMES,
@@ -28,6 +25,7 @@ import {
   askToCheckTravelerDetails,
   asksToCheckTravelerDetails,
 } from "../services/chatMessages.js";
+import { runWithGeminiFallback } from "../services/geminiFallback.js";
 import { contradictsProfile } from "../services/travelerDetails.js";
 import {
   CHAT_STYLE,
@@ -39,23 +37,6 @@ import {
 } from "./searchAgent.js";
 
 export { BOOKING_AGENT_TOOL_NAMES };
-
-function isTransientModelError(err: unknown): boolean {
-  const status = (err as { status?: number })?.status;
-  if (
-    status === 429 ||
-    status === 500 ||
-    status === 502 ||
-    status === 503 ||
-    status === 504
-  ) {
-    return true;
-  }
-  const message = err instanceof Error ? err.message : String(err);
-  return /timed out|timeout|503|429|UNAVAILABLE|ECONNRESET|ETIMEDOUT|fetch failed|high demand/i.test(
-    message
-  );
-}
 
 function formatBookingSessionContext(session?: AgentSessionState): string {
   if (!session) {
@@ -275,12 +256,9 @@ export async function runBookingAgentWithSession(
   context.cancellationQuotedThisTurn = false;
   context.returnToSearch = false;
 
-  const candidates = getGeminiModelCandidates();
   const startedAt = Date.now();
-  let lastError: unknown;
 
-  for (let i = 0; i < candidates.length; i++) {
-    const modelName = candidates[i];
+  return runWithGeminiFallback("BookingAgent", async (modelName) => {
     const agent = createBookingAgent(
       undefined,
       modelName,
@@ -288,33 +266,18 @@ export async function runBookingAgentWithSession(
       options?.toolsOverride
     );
 
-    try {
-      const result = await run(agent, input, { context });
-      const newHistorySlice = result.history.slice(history.length);
-      return {
-        reply: showSavedDetails(result.finalOutput ?? "", context),
-        session,
-        history: result.history,
-        modelUsed: modelName,
-        latencyMs: Date.now() - startedAt,
-        returnToSearch: context.returnToSearch ?? false,
-        toolCalls: extractCalledToolNames(newHistorySlice),
-      };
-    } catch (err) {
-      lastError = err;
-      const hasNext = i < candidates.length - 1;
-      if (hasNext && isTransientModelError(err)) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(
-          `[BookingAgent] Model '${modelName}' failed (${msg}); falling back to '${candidates[i + 1]}'.`
-        );
-        continue;
-      }
-      throw err;
-    }
-  }
-
-  throw lastError;
+    const result = await run(agent, input, { context });
+    const newHistorySlice = result.history.slice(history.length);
+    return {
+      reply: showSavedDetails(result.finalOutput ?? "", context),
+      session,
+      history: result.history,
+      modelUsed: modelName,
+      latencyMs: Date.now() - startedAt,
+      returnToSearch: context.returnToSearch ?? false,
+      toolCalls: extractCalledToolNames(newHistorySlice),
+    };
+  });
 }
 
 /**

@@ -12,6 +12,7 @@ import {
 import { sendWhatsAppNotification } from "../config/whatsapp.js";
 import type { ChatRouteDeps } from "../routes/chatRoutes.js";
 import { createApp } from "../server.js";
+import { GeminiLimitError } from "../services/geminiFallback.js";
 import type { WebChatMessage } from "../services/webChatStore.js";
 import type { BookedOrder } from "../types.js";
 
@@ -70,7 +71,7 @@ async function testRoutes() {
   let enabled = true;
   let allowed = true;
   let reminder = "";
-  let broken = false;
+  let broken: Error | null = null;
   let delaySent = true;
   const add = (chatId: string, from: "you" | "najm", text: string) => {
     chats.set(chatId, [...(chats.get(chatId) ?? []), { id: ++lastId, from, text }]);
@@ -79,7 +80,7 @@ async function testRoutes() {
     isEnabled: () => enabled,
     allowMessage: async () => allowed,
     handleMessage: async (chatId, text) => {
-      if (broken) throw new Error("secret database detail");
+      if (broken) throw broken;
       add(chatId, "you", text);
       add(chatId, "najm", `Answer to ${text}`);
       return { reply: `Answer to ${text}${reminder}` };
@@ -152,11 +153,16 @@ async function testRoutes() {
     assert.equal((await call("/api/chat", { text: "Hi" }, cookie)).res.status, 429);
     assert.equal(chats.get(chatId)?.length, 6);
     allowed = true;
-    broken = true;
+    broken = new Error("secret database detail");
     answer = await call("/api/chat", { text: "Hi" }, cookie);
     assert.equal(answer.res.status, 500);
     assert.deepEqual(answer.json, { error: "failed" });
-    broken = false;
+    for (const [daily, error] of [[false, "busy"], [true, "daily_limit"]] as const) {
+      broken = new GeminiLimitError(daily, null);
+      answer = await call("/api/chat", { text: "Hi" }, cookie);
+      assert.deepEqual([answer.res.status, answer.json], [503, { error }]);
+    }
+    broken = null;
 
     // Only an upcoming, confirmed booking of this chat can be delayed
     const order = (id: string, status: string, year: number) =>

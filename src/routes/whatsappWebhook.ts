@@ -21,6 +21,7 @@ import {
   handleIncomingUserMessage,
   type OrchestratorResult,
 } from "../services/conversationOrchestrator.js";
+import { GeminiLimitError } from "../services/geminiFallback.js";
 import { createMessageInbox, type MessageInbox } from "../services/messageInbox.js";
 
 export interface WhatsAppWebhookDeps {
@@ -102,8 +103,18 @@ function wantsJsonResponse(req: Request): boolean {
   return accept.includes("application/json");
 }
 
-function buildFallbackErrorReply(userBody: string): string {
+function buildFallbackErrorReply(userBody: string, err: unknown): string {
   const isArabic = /[\u0600-\u06FF]/.test(userBody);
+  if (err instanceof GeminiLimitError) {
+    if (err.daily) {
+      return isArabic
+        ? "عذراً، وصلت إلى الحد الأقصى من الرسائل اليوم. حاول مرة أخرى لاحقاً."
+        : "Sorry, I have answered as many messages as I can today. Please try again later.";
+    }
+    return isArabic
+      ? "عذراً، أنا مشغول الآن. انتظر دقيقة ثم أرسل رسالتك مرة أخرى."
+      : "Sorry, I am busy right now. Wait a minute, then send your message again.";
+  }
   return isArabic
     ? "عذراً، حدث خطأ مؤقت أثناء معالجة طلبك. يرجى المحاولة مرة أخرى بعد لحظات."
     : "Sorry, I hit a temporary hiccup while processing your request. Please try again in a moment.";
@@ -257,7 +268,7 @@ export function createWhatsAppWebhookRouter(
               console.error(
                 `[WhatsAppWebhook] Meta processing failed id=${msg.messageId}: ${errMsg}`
               );
-              await sendMetaReply(msg.from, buildFallbackErrorReply(msg.textBody));
+              await sendMetaReply(msg.from, buildFallbackErrorReply(msg.textBody, err));
             } finally {
               clearInterval(typingTimer);
             }
@@ -367,7 +378,7 @@ export function createWhatsAppWebhookRouter(
           console.error(
             `[WhatsAppWebhook] Async processing failed sid=${messageSid}: ${msg}`
           );
-          await deps.sendOutbound(from, buildFallbackErrorReply(rawBody));
+          await deps.sendOutbound(from, buildFallbackErrorReply(rawBody, err));
         }
       })();
       return;
@@ -398,7 +409,7 @@ export function createWhatsAppWebhookRouter(
       console.error(
         `[WhatsAppWebhook] Sync processing failed sid=${messageSid}: ${msg}`
       );
-      const fallback = buildFallbackErrorReply(rawBody);
+      const fallback = buildFallbackErrorReply(rawBody, err);
 
       if (wantsJsonResponse(req)) {
         res.status(500).json({ ok: false, error: msg, reply: fallback });

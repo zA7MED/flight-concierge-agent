@@ -7,10 +7,7 @@ import {
   type AgentInputItem,
   type FunctionToolResult,
 } from "@openai/agents";
-import {
-  getGeminiModel,
-  getGeminiModelCandidates,
-} from "../config/llm.js";
+import { getGeminiModel } from "../config/llm.js";
 import { getOrCreateSession, upsertSession } from "../config/supabase.js";
 import {
   resolveArabicDialect,
@@ -24,6 +21,7 @@ import {
   formatFlightOptions,
   formatSelectedFlight,
 } from "../services/chatMessages.js";
+import { runWithGeminiFallback } from "../services/geminiFallback.js";
 import { findWrongTimes } from "../services/replyCheck.js";
 import {
   askTripDetailsTool,
@@ -48,7 +46,6 @@ export const CHAT_STYLE = `STYLE (every reply):
    - Say "price details" / "تفاصيل السعر". Never say "true cost", "real price" or "السعر الحقيقي".`;
 
 const SERVICE_TIME_ZONE = "Asia/Dubai";
-const FINAL_RETRY_DELAY_MS = 2_000;
 
 /**
  * Returns today's date (YYYY-MM-DD) in Dubai, so "tomorrow" is right after local midnight.
@@ -159,17 +156,6 @@ export function detectMessageLanguage(
   return ENGLISH_SENTENCE_WORD.test(message.replace(/\S+@\S+/g, " ").replaceAll("’", "'"))
     ? "en"
     : fallback;
-}
-
-function isTransientModelError(err: unknown): boolean {
-  const status = (err as { status?: number })?.status;
-  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
-    return true;
-  }
-  const message = err instanceof Error ? err.message : String(err);
-  return /timed out|timeout|503|429|UNAVAILABLE|ECONNRESET|ETIMEDOUT|fetch failed|connection error|high demand/i.test(
-    message
-  );
 }
 
 function formatSessionContextBlock(session?: AgentSessionState): string {
@@ -314,58 +300,35 @@ export async function runSearchAgentTurn(
   session.userMessages = userMessages;
   session.askedTripDetails = findAskedTripDetails(getBotMessagesNewestFirst(history));
   const dialect = resolveArabicDialect(userMessages, session.savedProfile);
-  // When every model is busy, one short pause and a final attempt usually gets through
-  const models = getGeminiModelCandidates();
-  const candidates = [...models, models[1] ?? models[0]];
   const startedAt = Date.now();
-  let lastError: unknown;
 
-  for (let i = 0; i < candidates.length; i++) {
-    const modelName = candidates[i];
-    if (i === models.length) {
-      await new Promise((resolve) => setTimeout(resolve, FINAL_RETRY_DELAY_MS));
-    }
+  return runWithGeminiFallback("SearchAgent", async (modelName) => {
     const agent = createSearchAgent(undefined, modelName, session, dialect);
-    try {
-      const result = await run(agent, input, { context: session });
-      let reply = result.finalOutput ?? "";
-      const wrongTimes = findWrongTimes(reply, session.lastRankedFlights, userMessages);
-      if (wrongTimes.length > 0) {
-        console.warn(
-          `[SearchAgent] Replaced a reply with wrong flight times: ${wrongTimes.join(", ")}.`
-        );
-        const bags = session.lastSearchCriteria?.checkedBags ?? 0;
-        const voice = resolveReplyVoice(session);
-        reply = session.selectedFlight
-          ? formatSelectedFlight(session.selectedFlight, bags, voice)
-          : session.lastRankedFlights.length > 0
-            ? formatFlightOptions(session.lastRankedFlights, bags, voice)
-            : askForTripDetails(ALL_TRIP_QUESTIONS, voice);
-      }
-      // A reply written by a tool is not in the model's history yet
-      const isInHistory = getBotMessagesNewestFirst(result.history)[0] === reply;
-      return {
-        reply,
-        session,
-        history: isInHistory ? result.history : [...result.history, assistant(reply)],
-        modelUsed: modelName,
-        latencyMs: Date.now() - startedAt,
-        selectedFlight: session.selectedFlight ?? null,
-        searchLatenciesMs: session.searchLatenciesMs ?? [],
-      };
-    } catch (err) {
-      lastError = err;
-      const hasNext = i < candidates.length - 1;
-      if (hasNext && isTransientModelError(err)) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(
-          `[SearchAgent] Model '${modelName}' failed (${msg}); falling back to '${candidates[i + 1]}'.`
-        );
-        continue;
-      }
-      throw err;
+    const result = await run(agent, input, { context: session });
+    let reply = result.finalOutput ?? "";
+    const wrongTimes = findWrongTimes(reply, session.lastRankedFlights, userMessages);
+    if (wrongTimes.length > 0) {
+      console.warn(
+        `[SearchAgent] Replaced a reply with wrong flight times: ${wrongTimes.join(", ")}.`
+      );
+      const bags = session.lastSearchCriteria?.checkedBags ?? 0;
+      const voice = resolveReplyVoice(session);
+      reply = session.selectedFlight
+        ? formatSelectedFlight(session.selectedFlight, bags, voice)
+        : session.lastRankedFlights.length > 0
+          ? formatFlightOptions(session.lastRankedFlights, bags, voice)
+          : askForTripDetails(ALL_TRIP_QUESTIONS, voice);
     }
-  }
-
-  throw lastError;
+    // A reply written by a tool is not in the model's history yet
+    const isInHistory = getBotMessagesNewestFirst(result.history)[0] === reply;
+    return {
+      reply,
+      session,
+      history: isInHistory ? result.history : [...result.history, assistant(reply)],
+      modelUsed: modelName,
+      latencyMs: Date.now() - startedAt,
+      selectedFlight: session.selectedFlight ?? null,
+      searchLatenciesMs: session.searchLatenciesMs ?? [],
+    };
+  });
 }
