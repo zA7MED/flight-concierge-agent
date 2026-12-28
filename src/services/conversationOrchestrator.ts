@@ -12,7 +12,11 @@ import {
 import { getOrCreateSession, upsertSession } from "../config/supabase.js";
 import { resolveReplyVoice } from "./arabicDialect.js";
 import { ALL_TRIP_QUESTIONS, askForTripDetails, getIntro } from "./chatMessages.js";
-import { handleDisruptionReply, type DisruptionChatResult } from "./disruptionChat.js";
+import {
+  handleDisruptionReply,
+  resumeNewAlert,
+  type DisruptionChatResult,
+} from "./disruptionChat.js";
 import {
   appendConversationTurn,
   clearConversationHistory,
@@ -55,6 +59,8 @@ export interface OrchestratorDeps {
     session: AgentSessionState,
     userMessage: string
   ) => Promise<DisruptionChatResult>;
+  /** Returns a reminder to add to the reply (may be empty). */
+  resumeNewAlert?: (session: AgentSessionState, sinceMs: number) => Promise<string>;
 }
 
 const defaultOrchestratorDeps: OrchestratorDeps = {
@@ -67,6 +73,7 @@ const defaultOrchestratorDeps: OrchestratorDeps = {
   runBookingAgent: (session, msg, history) =>
     runBookingAgentWithSession(session, msg, history),
   handleDisruptionReply,
+  resumeNewAlert,
 };
 
 const RESET_PATTERN =
@@ -195,6 +202,12 @@ export async function handleIncomingUserMessage(
     if (disruption.reply) reminder = `\n\n${disruption.reply}`;
   }
 
+  // Call after the last session save of the turn
+  const checkForNewAlert = async (latest: AgentSessionState) => {
+    const note = await deps.resumeNewAlert?.(latest, startedAt);
+    if (note) reminder = `\n\n${note}`;
+  };
+
   const targetAgent = decideTargetAgent(session, trimmed);
   const history = await deps.loadHistory(phoneNumber);
 
@@ -212,6 +225,7 @@ export async function handleIncomingUserMessage(
     if (!result.returnToSearch) {
       await deps.appendTurn(phoneNumber, "user", "booking_agent", trimmed);
       await deps.appendTurn(phoneNumber, "assistant", "booking_agent", result.reply);
+      await checkForNewAlert(result.session);
 
       return {
         reply: result.reply + reminder,
@@ -231,6 +245,7 @@ export async function handleIncomingUserMessage(
   const result = await deps.runSearchAgent(phoneNumber, trimmed, history);
   // A search changes nothing, so its reply can be dropped when the traveler has written again
   if (!result.selectedFlight && (await isOutdated())) {
+    await checkForNewAlert(result.session);
     return {
       reply: "",
       routedAgent: "search_agent",
@@ -250,6 +265,7 @@ export async function handleIncomingUserMessage(
   }
   await deps.appendTurn(phoneNumber, "user", "search_agent", trimmed);
   await deps.appendTurn(phoneNumber, "assistant", "search_agent", reply);
+  await checkForNewAlert(result.session);
 
   return {
     reply: reply + reminder,

@@ -66,6 +66,12 @@ npm run test:ranker
 npm run test:refresh
 ```
 
+To test replies to a disruption alert on your own computer, start the server with `npm run dev`, then run this in a second window (Windows). It makes Duffel test bookings, and with real WhatsApp keys the messages also reach that phone:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/test-disruption-chat.ps1 -Phone +9715XXXXXXXX
+```
+
 These use the real Gemini, Duffel and Supabase accounts. Gemini's free plan allows about 15 requests a minute, so run them one at a time:
 
 ```

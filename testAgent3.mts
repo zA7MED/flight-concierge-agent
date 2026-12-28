@@ -529,6 +529,7 @@ duffel.orderCancellations = {
 
 const phone = profile.phoneNumber;
 let agentCalls: string[] = [];
+let duringSearch: (session: any) => Promise<void> = async () => {};
 const say = (message: string) =>
   handleIncomingUserMessage(phone, message, {
     getOrCreateSession,
@@ -537,8 +538,10 @@ const say = (message: string) =>
     appendTurn: appendConversationTurn,
     clearHistory: clearConversationHistory,
     handleDisruptionReply,
+    resumeNewAlert,
     runSearchAgent: async () => {
       agentCalls.push("search");
+      await duringSearch(await getOrCreateSession(phone));
       return { reply: "SEARCH", session: await getOrCreateSession(phone), modelUsed: "fake" } as any;
     },
     runBookingAgent: async (session) => {
@@ -546,7 +549,7 @@ const say = (message: string) =>
       return { reply: "BOOKING", session, modelUsed: "fake" } as any;
     },
   });
-const { handleDisruptionReply, getReplyLanguage, pickOption } = await import(
+const { handleDisruptionReply, resumeNewAlert, getReplyLanguage, pickOption } = await import(
   "./src/services/disruptionChat.js"
 );
 const sessionRow = () => tables.sessions.find((r) => r.phone_number === phone)!;
@@ -731,6 +734,27 @@ await appendConversationTurn(phone, "assistant", "booking_agent" as AgentName, "
 event = await disrupt(1, { language: "en" });
 assert.equal((await loadStoredTurns(phone)).at(-1)?.agent, "disruption_agent");
 assert.equal((await say("3 February 1990")).routedAgent, "booking_agent");
+
+// The alert arrives while Agent 1 is still answering, and Agent 1 then saves its older session
+for (const [flights, activeAgent, note] of [
+  [[], "disruption_agent", /SEARCH$/],
+  // The traveler now sees a new flight list, so "1" belongs to that list
+  [[{ flightNumber: "EK 1", offerId: "off_1" }], "search_agent", /SEARCH\n\n.*Reply \*replacements\*/],
+] as Array<[Row[], string, RegExp]>) {
+  reset();
+  agentCalls = [];
+  await clearConversationHistory(phone);
+  duringSearch = async (session) => {
+    event = await disrupt(1, { language: "en" });
+    await upsertSession({ ...session, lastRankedFlights: flights } as any);
+  };
+  turn = await say("Hi");
+  duringSearch = async () => {};
+  assert.equal(sessionRow().active_agent, activeAgent);
+  assert.match(turn.reply, note);
+}
+turn = await say("replacements");
+assert.equal(turn.routedAgent, "disruption_agent");
 
 // WhatsApp refuses the alert: numbers keep their normal meaning
 reset();

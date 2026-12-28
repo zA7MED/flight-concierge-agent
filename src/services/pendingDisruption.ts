@@ -12,7 +12,7 @@ function getPointerPrefix(phoneNumber: string): string {
   return `pending:${hash}:`;
 }
 
-async function setActiveAgent(phoneNumber: string, agent: AgentRole): Promise<void> {
+export async function setActiveAgent(phoneNumber: string, agent: AgentRole): Promise<void> {
   // Only this column: a chat turn may be saving the rest of the session right now
   const { error } = await getSupabaseClient()
     .from("sessions")
@@ -40,6 +40,19 @@ export async function getPendingDisruptionId(phoneNumber: string): Promise<strin
   if (error) throw new Error(`Supabase pending disruption lookup failed: ${error.message}`);
   const id = data?.[0]?.id;
   return typeof id === "string" ? id.slice(prefix.length) : null;
+}
+
+/** Whether an alert was sent to the traveler after this time. */
+export async function hasNewPendingDisruption(
+  phoneNumber: string,
+  sinceMs: number
+): Promise<boolean> {
+  const { data, error } = await getSupabaseClient()
+    .from("disruption_alerts")
+    .select("sent_at")
+    .like("id", `${getPointerPrefix(phoneNumber)}%`);
+  if (error) throw new Error(`Supabase pending disruption lookup failed: ${error.message}`);
+  return (data ?? []).some((row) => Date.parse(row.sent_at) >= sinceMs);
 }
 
 /**

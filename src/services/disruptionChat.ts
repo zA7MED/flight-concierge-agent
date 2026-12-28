@@ -15,6 +15,8 @@ import {
   clearPendingDisruption,
   getAgentBeforeAlert,
   getPendingDisruptionId,
+  hasNewPendingDisruption,
+  setActiveAgent,
 } from "./pendingDisruption.js";
 
 export interface DisruptionChatResult {
@@ -268,6 +270,31 @@ const NO_FLIGHT_LEFT = {
   en: "That flight is no longer available and nothing was booked. Tell me your route and date and I'll search for other flights.",
   ar: "هذه الرحلة لم تعد متوفرة ولم نحجز أي شيء. أخبرني بالمسار والتاريخ لأبحث لك عن رحلات أخرى.",
 };
+
+/**
+ * An alert can arrive while Agent 1 or 2 is still answering. Their saved session then hides
+ * it, and a "1" would reach the wrong agent. Gives the next reply back to Agent 3, or returns
+ * a reminder when the traveler has a flight list, because "1" belongs to that list.
+ */
+export async function resumeNewAlert(
+  session: AgentSessionState,
+  sinceMs: number
+): Promise<string> {
+  try {
+    if (!(await hasNewPendingDisruption(session.phoneNumber, sinceMs))) return "";
+    if (session.lastRankedFlights.length > 0) {
+      return session.language === "ar"
+        ? "✈️ عندك أيضاً رحلات بديلة بانتظارك. اكتب *البدائل* لعرضها."
+        : "✈️ You also have replacement flights waiting. Reply *replacements* to see them.";
+    }
+    await setActiveAgent(session.phoneNumber, "disruption_agent");
+    session.activeAgent = "disruption_agent";
+  } catch (err) {
+    // The traveler's answer matters more than this check
+    console.warn(`[Agent3] New alert check failed: ${err instanceof Error ? err.message : err}`);
+  }
+  return "";
+}
 
 /**
  * Handles replies to a disruption alert. A number only shows the full details; the booking
