@@ -16,11 +16,10 @@ import {
   toE164PhoneNumber,
 } from "../config/twilio.js";
 import {
-  buildConfirmationWhatsAppMessage,
-  buildPhase2UpsellMessage,
   type CheckoutRouteDeps,
   type DuffelLiveOfferForOrder,
 } from "../routes/checkoutRoutes.js";
+import { formatBookingConfirmation, formatTripExtras } from "../services/chatMessages.js";
 import type { WhatsAppWebhookDeps } from "../routes/whatsappWebhook.js";
 import { createApp } from "../server.js";
 import {
@@ -452,6 +451,9 @@ async function testMultiTurnSessionOrchestrator() {
   assert.equal(decideTargetAgent(withFlights, "Option 2"), "booking_agent");
   assert.equal(decideTargetAgent(withFlights, "EK001"), "booking_agent");
   assert.equal(decideTargetAgent(withFlights, "ابحث من جديد لدبي"), "search_agent");
+  const known = makeSession({ savedProfile: MOCK_PROFILE_AHMED, lastRankedFlights: [] });
+  assert.equal(decideTargetAgent(known, "my email is wrong"), "booking_agent");
+  assert.equal(decideTargetAgent(known, "Dubai to London tomorrow"), "search_agent");
 
   console.log("  [PASS] Multi-turn session persistence & Agent 1 <-> Agent 2 handoff orchestrator.");
 }
@@ -557,7 +559,7 @@ async function testExpressHttpEndToEnd() {
       orderStore.set(order.id, order);
       return order;
     },
-    getBookedOrderById: async (id) => orderStore.get(id) ?? null,
+    getBookedOrdersByPhone: async () => [...orderStore.values()],
     getDuffelOfferById: async (offerId) => {
       if (offerId === "off_live_001") return liveOfferForOrder;
       throw Object.assign(new Error("Offer expired"), { status: 410 });
@@ -880,8 +882,8 @@ async function testExpressHttpEndToEnd() {
     // 13. English confirmation & upsell message formatters
     assert.ok(!JSON.stringify(confirmJson).includes("A12345678"), "Passport must stay private");
     const [savedOrder] = [...orderStore.values()];
-    const enTicket = buildConfirmationWhatsAppMessage(savedOrder, "en");
-    const enUpsell = buildPhase2UpsellMessage("LHR", "en");
+    const enTicket = formatBookingConfirmation(savedOrder, "en");
+    const enUpsell = formatTripExtras("LHR", "en");
     assert.ok(enTicket.includes("ABC123") && enTicket.includes("Emirates"));
     assert.ok(enUpsell.includes("London") && enUpsell.includes("Airalo"));
 

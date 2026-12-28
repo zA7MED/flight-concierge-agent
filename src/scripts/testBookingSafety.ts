@@ -11,6 +11,11 @@ import {
   handleIncomingUserMessage,
   type OrchestratorDeps,
 } from "../services/conversationOrchestrator.js";
+import {
+  settleFailedCheckout,
+  type CheckoutRecoveryDeps,
+} from "../services/checkoutRecovery.js";
+import type { TravelerDetails } from "../services/travelerDetails.js";
 import type { SelectionResult } from "../services/offerRefresh.js";
 import {
   executeCreateCheckoutLink,
@@ -123,6 +128,7 @@ interface CheckoutCase {
   orderErrors?: unknown[]; // One per attempt; undefined means success
   orderExistsAtDuffel?: boolean;
   saveFails?: boolean;
+  savedOrders?: BookedOrder[];
 }
 
 async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: CheckoutCase) {
@@ -139,6 +145,8 @@ async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: 
     expiresAt: SOON,
   };
   const payloads: CreateOrder[] = [];
+  const sent: string[] = [];
+  let now = NOW;
   const order = {
     id: "ord_1",
     booking_reference: "PNR001",
@@ -167,7 +175,7 @@ async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: 
       if (options.saveFails) throw new Error("database down");
       return booked;
     },
-    getBookedOrderById: async () => null,
+    getBookedOrdersByPhone: async () => options.savedOrders ?? [],
     getDuffelOfferById: async () => makeLiveOffer(offer),
     createDuffelOrder: async (payload) => {
       const error = orderErrors[payloads.length];
@@ -177,8 +185,11 @@ async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: 
       return order;
     },
     findDuffelOrder: async () => (options.orderExistsAtDuffel ? order : null),
-    sendWhatsApp: async (to) => ({ sent: true, to }),
-    nowMs: () => NOW,
+    sendWhatsApp: async (to, body) => {
+      sent.push(body);
+      return { sent: true, to };
+    },
+    nowMs: () => now,
   };
 
   const server = createApp({ checkoutDeps: deps }).listen(0, "127.0.0.1");
@@ -195,8 +206,15 @@ async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: 
 
   const together = await Promise.all(Array.from({ length: clicks }, click));
   const retry = await click();
+  const open = async (atMs: number) => {
+    now = atMs;
+    const res = await fetch(`${base}/api/checkout/tok`);
+    return { http: res.status, body: (await res.json()) as Record<string, any>, status: checkout.status };
+  };
+  const reopened = await open(NOW);
+  const reopenedLater = await open(Date.parse(SOON) + 6 * 60_000);
   server.close();
-  return { together, retry, payloads, checkout };
+  return { together, retry, reopened, reopenedLater, payloads, sent };
 }
 
 async function testCheckout() {
@@ -229,6 +247,11 @@ async function testCheckout() {
   run = await runCheckout({ orderErrors: [new Error("timed out")] });
   assert.deepEqual([run.together[0].http, run.retry.http], [502, 409]);
   assert.equal(run.payloads.length, 1);
+  // The link stays blocked while the airline may still answer, then says nothing was booked
+  assert.deepEqual([run.reopened.http, run.reopened.status], [409, "failed"]);
+  assert.deepEqual([run.reopenedLater.http, run.reopenedLater.status], [410, "expired"]);
+  assert.equal(run.reopenedLater.body.reason, "not_issued");
+  assert.equal(run.sent.length, 0);
 
   // No answer, but the order exists: treated as booked
   run = await runCheckout({ orderErrors: [new Error("timed out")], orderExistsAtDuffel: true });
@@ -245,6 +268,55 @@ async function testCheckout() {
   assert.equal(run.together[0].body.order.bookingReferencePNR, "PNR001");
   assert.equal(run.retry.http, 409);
   assert.equal(run.payloads.length, 1);
+
+  // An older link shows its own booking, not the newest one
+  const booking = (offerId: string, pnr: string) =>
+    ({ id: pnr, bookingReferencePNR: pnr, flight: { ...flight, offerId } }) as BookedOrder;
+  run = await runCheckout({ savedOrders: [booking("off_9", "NEWEST"), booking("off_1", "MINE01")] });
+  assert.equal(run.reopened.body.existingOrder.bookingReferencePNR, "MINE01");
+}
+
+async function testInterruptedPayment() {
+  const checkout: CheckoutSession = {
+    sessionId: "chk_1", token: "tok", phoneNumber: profile.phoneNumber, passengerId: profile.id,
+    offerId: "off_1", flightSummary: flight, status: "failed", checkoutUrl: "",
+    createdAt: "", expiresAt: SOON,
+  };
+  const order = { id: "ord_1", booking_reference: "PNR001", total_amount: "260.00", total_currency: "USD" };
+  const settle = async (overrides: Partial<CheckoutRecoveryDeps>, nowMs = NOW) => {
+    const saved: BookedOrder[] = [];
+    let status = "failed";
+    const result = await settleFailedCheckout(checkout, {
+      getSavedProfileByPhone: async () => profile,
+      getBookedOrdersByPhone: async () => [],
+      saveBookedOrder: async (booked) => {
+        saved.push(booked);
+        return booked;
+      },
+      updateCheckoutSessionStatus: async (_id, next) => {
+        status = next;
+      },
+      findDuffelOrder: async () => null,
+      nowMs: () => nowMs,
+      ...overrides,
+    });
+    return { result: result.status, status, saved };
+  };
+  const later = Date.parse(SOON) + 6 * 60_000;
+
+  // The airline issued the ticket: it is saved
+  const booked = await settle({ findDuffelOrder: async () => order });
+  assert.deepEqual([booked.result, booked.status], ["booked", "confirmed"]);
+  assert.equal(booked.saved[0].bookingReferencePNR, "PNR001");
+  // Already saved: not saved twice
+  const savedOrder = booked.saved[0];
+  assert.equal((await settle({ getBookedOrdersByPhone: async () => [savedOrder] })).saved.length, 0);
+  // "No ticket" is said only when it is certain
+  assert.deepEqual([(await settle({})).result, (await settle({}, later)).status], ["unknown", "expired"]);
+  const down = async () => {
+    throw new Error("Duffel is down");
+  };
+  assert.deepEqual((await settle({ findDuffelOrder: down }, later)).status, "failed");
 }
 
 function makeToolDeps(
@@ -339,6 +411,8 @@ async function testOfferRefreshInAgent2() {
   assert.equal(links[0].flightSummary.requestedCheckedBags, 0);
 }
 
+const replyOf = (result: object) => String((result as { replyText?: string }).replyText);
+
 async function testNewTraveler() {
   const { deps, links, profiles } = makeToolDeps((picked) => ({
     status: "confirmed",
@@ -385,7 +459,25 @@ async function testNewTraveler() {
     deps
   );
   assert.equal(other.saved, false);
+  assert.match(replyOf(other), /only book for Omar Khaled/);
   assert.equal(profiles.length, 1);
+
+  // A mistake can be corrected, and the traveler checks the details again before paying
+  const correct = async (message: string, changes: TravelerDetails) => {
+    session.userMessages = [message, ...(session.userMessages ?? [])];
+    session.detailsSavedThisTurn = false;
+    return executeSaveTravelerDetails(changes, session, deps);
+  };
+  const fixed = await correct("no, my birth date is 4 November 1992", { dateOfBirth: "1992-11-04" });
+  assert.equal(fixed.saved, true);
+  assert.match(replyOf(fixed), /4 November 1992/);
+  assert.equal(session.savedProfile?.dateOfBirth, "1992-11-04");
+  assert.equal((await executeCreateCheckoutLink(offer, session, deps)).created, false);
+  // The old date from an earlier message does not come back
+  assert.equal((await correct("yes", { dateOfBirth: "1992-11-03" })).saved, false);
+  assert.equal(session.savedProfile?.dateOfBirth, "1992-11-04");
+  const link = await executeCreateCheckoutLink(offer, session, deps);
+  assert.match(replyOf(link), /4 November 1992/);
 
   // Children, impossible dates and non-Latin names are refused
   session.savedProfile = null;
@@ -464,6 +556,7 @@ function testWebhookSignature() {
 
 async function main() {
   await testCheckout();
+  await testInterruptedPayment();
   await testOfferRefreshInAgent2();
   await testNewTraveler();
   await testHandoff();

@@ -1,6 +1,7 @@
 // src/services/chatMessages.ts
 // Fixed chat messages, written in code so they are always short, complete and exact.
 import type {
+  BookedOrder,
   CheckoutSession,
   RankedFlight,
   ReturnFlight,
@@ -225,7 +226,16 @@ const CHECK_QUESTION: Texts = {
 
 /** Shows the saved traveler details, so mistakes are caught before a ticket is issued. */
 export function askToCheckTravelerDetails(profile: SavedProfile, voice: ReplyVoice): string {
-  const language = getLanguage(voice);
+  const details = describeTraveler(profile, getLanguage(voice));
+  return [CHECK_HEADING[voice], toBullets(details), "", CHECK_QUESTION[voice]].join("\n");
+}
+
+/** True if a reply looks like the message above, whoever wrote it. */
+export function asksToCheckTravelerDetails(reply: string): boolean {
+  return Object.values(CHECK_HEADING).some((heading) => reply.includes(heading));
+}
+
+function describeTraveler(profile: SavedProfile, language: SupportedLanguage): string[] {
   const ar = language === "ar";
   const lines = [
     `${ar ? "الاسم" : "Name"}: ${TITLES[language][profile.title]} ${profile.givenName} ${profile.familyName}`,
@@ -243,7 +253,35 @@ export function askToCheckTravelerDetails(profile: SavedProfile, voice: ReplyVoi
   if (profile.nationality) {
     lines.push(`${ar ? "الجنسية" : "Nationality"}: ${profile.nationality}`);
   }
-  return [CHECK_HEADING[voice], toBullets(lines), "", CHECK_QUESTION[voice]].join("\n");
+  return lines;
+}
+
+const ONE_TRAVELER: Record<ReplyVoice, (name: string) => string> = {
+  en: (name) =>
+    `I can only book for ${name} in this chat. Other travelers can book from their own WhatsApp.\n\nIf the saved name is wrong, write "My name is" and your name as on the passport.`,
+  ar: (name) =>
+    `في هذه المحادثة يمكنني الحجز باسم ${name} فقط. يمكن لغيرك الحجز من الواتساب الخاص به.\n\nإذا كان الاسم المحفوظ خطأ، اكتب "اسمي" ثم اسمك كما في الجواز.`,
+  gulf: (name) =>
+    `في هالمحادثة أقدر أحجز باسم ${name} بس. غيرك يقدر يحجز من الواتساب حقه.\n\nإذا الاسم المحفوظ غلط، اكتب "اسمي" وبعدها اسمك مثل الجواز.`,
+  egyptian: (name) =>
+    `في المحادثة دي أقدر أحجز باسم ${name} بس. أي حد تاني يقدر يحجز من الواتساب بتاعه.\n\nلو الاسم المحفوظ غلط، اكتب "اسمي" وبعدها اسمك زي الجواز.`,
+};
+
+/** Refuses to replace the saved traveler with someone else. */
+export function explainOneTraveler(profile: SavedProfile, voice: ReplyVoice): string {
+  return ONE_TRAVELER[voice](`${profile.givenName} ${profile.familyName}`);
+}
+
+const ONE_ADULT_ONLY: Texts = {
+  en: "I can book for 1 adult at a time, so prices are for 1 adult only. Other adults can book from their own WhatsApp. I can't book for children yet.",
+  ar: "يمكنني الحجز لشخص بالغ واحد في كل مرة، لذلك الأسعار لشخص واحد فقط. يمكن للبالغين الآخرين الحجز من الواتساب الخاص بهم. لا يمكنني الحجز للأطفال حالياً.",
+  gulf: "أقدر أحجز لشخص بالغ واحد كل مرة، فالأسعار لشخص واحد بس. الكبار الثانين يقدرون يحجزون من الواتساب حقهم. ما أقدر أحجز للأطفال للحين.",
+  egyptian: "أقدر أحجز لشخص بالغ واحد كل مرة، فالأسعار لشخص واحد بس. الكبار التانيين يقدروا يحجزوا من الواتساب بتاعهم. لسه مقدرش أحجز للأطفال.",
+};
+
+/** Puts the limit first, so a group never takes the price of one ticket for the price of all. */
+export function addOneAdultNotice(reply: string, voice: ReplyVoice): string {
+  return `${ONE_ADULT_ONLY[voice]}\n\n${reply}`;
 }
 
 export function describeFareRules(
@@ -469,10 +507,67 @@ const LINK_EXPIRY: Record<ReplyVoice, (time: string) => string> = {
   egyptian: (time) => `الرابط شغال لحد ${time} بتوقيت دبي.`,
 };
 
+const CITY_NAMES: Record<string, Record<SupportedLanguage, string>> = {
+  LHR: { en: "London", ar: "لندن" },
+  LGW: { en: "London", ar: "لندن" },
+  DXB: { en: "Dubai", ar: "دبي" },
+  AUH: { en: "Abu Dhabi", ar: "أبوظبي" },
+  RUH: { en: "Riyadh", ar: "الرياض" },
+  JED: { en: "Jeddah", ar: "جدة" },
+  DOH: { en: "Doha", ar: "الدوحة" },
+  CAI: { en: "Cairo", ar: "القاهرة" },
+  IST: { en: "Istanbul", ar: "إسطنبول" },
+  CDG: { en: "Paris", ar: "باريس" },
+  KWI: { en: "Kuwait", ar: "الكويت" },
+};
+
+/** Sent after the airline has issued the ticket. Shows every flight of the trip. */
+export function formatBookingConfirmation(
+  order: BookedOrder,
+  language: SupportedLanguage
+): string {
+  const ar = language === "ar";
+  const { flight, passenger } = order;
+  const back = flight.returnFlight;
+  const flightNumber = (number: string) => `${ar ? "رقم الرحلة" : "Flight number"}: ${number}`;
+  return [
+    `*${ar ? "تم حجز رحلتك" : "Your flight is booked"}*`,
+    toBullets([
+      `${ar ? "رقم الحجز" : "Booking number"}: *${order.bookingReferencePNR}*`,
+      `${ar ? "المسافر" : "Traveler"}: ${passenger.givenName} ${passenger.familyName}`,
+      `${ar ? "شركة الطيران" : "Airline"}: ${flight.airlineName}`,
+      `${ar ? "الإجمالي" : "Total"}: ${order.totalPaid.toFixed(2)} ${order.currency}`,
+    ]),
+    "",
+    `*${back ? (ar ? "الذهاب" : "Outbound") : ar ? "الرحلة" : "Flight"}*`,
+    toBullets([flightNumber(flight.flightNumber), ...describeLeg(flight, language)]),
+    ...(back
+      ? [
+          "",
+          `*${ar ? "العودة" : "Return"}*`,
+          toBullets([flightNumber(back.flightNumber), ...describeLeg(back, language)]),
+        ]
+      : []),
+    "",
+    ar
+      ? "لعرض حجزك أو تغييره أو إلغائه، راسلني هنا."
+      : "To see, change or cancel your booking, message me here.",
+  ].join("\n");
+}
+
+/** One short preview of what comes after Round 1. Nothing here can be bought yet. */
+export function formatTripExtras(destinationIata: string, language: SupportedLanguage): string {
+  const code = destinationIata.toUpperCase();
+  const city = CITY_NAMES[code]?.[language] ?? code;
+  return language === "ar"
+    ? `*قريباً لرحلتك إلى ${city}*\n${toBullets(["فنادق (Duffel Stays)", "شريحة إنترنت eSIM (Airalo)"])}`
+    : `*Coming soon for your trip to ${city}*\n${toBullets(["Hotels (Duffel Stays)", "eSIM for internet abroad (Airalo)"])}`;
+}
+
 /** The checkout link message. Nothing is booked until the traveler confirms on that page. */
 export function formatCheckoutLink(
   checkout: Pick<CheckoutSession, "flightSummary" | "checkoutUrl" | "expiresAt">,
-  travelerName: string,
+  traveler: SavedProfile,
   voice: ReplyVoice
 ): string {
   const flight = checkout.flightSummary;
@@ -489,7 +584,8 @@ export function formatCheckoutLink(
       voice
     ),
     "",
-    `${voice === "en" ? "Traveler" : "المسافر"}: ${travelerName}`,
+    `*${voice === "en" ? "Traveler" : "المسافر"}*`,
+    toBullets(describeTraveler(traveler, getLanguage(voice))),
     "",
     PAY_INSTRUCTION[voice],
     checkout.checkoutUrl,

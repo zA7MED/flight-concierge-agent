@@ -123,6 +123,23 @@ assert.deepEqual(findMissingTripDetails(nothing, false, ["hello"], []), [
 assert.deepEqual(findMissingTripDetails(nothing, false, ["hello"], ["checkedBags", "preferredTime"]), [
   "origin", "destination", "departureDate",
 ]);
+// The model may quote the whole request for details the traveler never gave
+{
+  const message = "Business class from Riyadh to Istanbul on 12 January 2027 with 2 checked bags please";
+  const filled = words({
+    origin: "from Riyadh", destination: "to Istanbul", departureDate: "12 January 2027",
+    checkedBags: "2 checked bags", returnTrip: message, returnDate: message, preferredTime: message,
+  });
+  assert.deepEqual(findUnsupportedDetails(roundTrip, filled, [message], null), ["returnTrip", "preferredTime"]);
+  assert.deepEqual(findMissingTripDetails(filled, true, [message], []), ["preferredTime"]);
+  const complete = "Riyadh to Istanbul tomorrow morning for a week, 1 bag";
+  const all = words({
+    origin: complete, destination: "Istanbul", departureDate: "tomorrow",
+    checkedBags: "1 bag", returnTrip: complete, returnDate: "for a week", preferredTime: complete,
+  });
+  assert.deepEqual(findUnsupportedDetails(roundTrip, all, [complete], null), []);
+}
+
 // The return date is asked for only if the traveler's own words ask for a return
 const withReturn = { ...noBags, returnTrip: "ذهاب وعودة" };
 assert.deepEqual(

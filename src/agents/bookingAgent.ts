@@ -23,7 +23,12 @@ import {
   type BookingAgentContext,
 } from "../tools/bookingTools.js";
 import type { AgentSessionState } from "../types.js";
-import { resolveArabicDialect } from "../services/arabicDialect.js";
+import { resolveArabicDialect, resolveReplyVoice } from "../services/arabicDialect.js";
+import {
+  askToCheckTravelerDetails,
+  asksToCheckTravelerDetails,
+} from "../services/chatMessages.js";
+import { contradictsProfile } from "../services/travelerDetails.js";
 import {
   CHAT_STYLE,
   detectMessageLanguage,
@@ -126,6 +131,8 @@ CORE RESPONSIBILITIES:
        - Send \`askTravelerText\` exactly as it is, word for word, with nothing before or after it. That list is complete. Never add to it, split it, or later ask for passport details that were not in it.
        - When the traveler answers, call \`save_traveler_details\` right away with what they wrote and null for the rest. If something is still missing, the tool asks for it. Never guess or translate a name. The details are then shown to the traveler for you. Create the link only after they say the details are correct in their next message.
        - NEVER ask for a title (Mr/Ms/Mrs) or gender. Work the title out from the first name yourself ("mr" for a man's name, "ms" for a woman's) and pass it to \`save_traveler_details\`. If they correct it, call \`save_traveler_details\` again with the new title.
+       - If the traveler says ANY saved detail is wrong (name, birth date, email, passport), ALWAYS call \`save_traveler_details\` with the corrected value and null for the rest, also when they repeat it. Nothing changes until you call it. Never write the traveler's details yourself or say they were changed; the tool shows the saved details for you.
+       - One chat books for one adult: the traveler in SESSION CONTEXT. If they ask for more tickets, a child or another person, say that other adults can book from their own WhatsApp and that you can't book for children yet.
      * If the traveler is ONLY asking a question about fare rules (refundability, change fees, baggage) before deciding:
        - Answer accurately using ONLY the exact \`fareRules\` and \`trueCost\` returned by \`get_offer_details\`.
        - End with one short question: do they want the checkout link?
@@ -136,6 +143,7 @@ CORE RESPONSIBILITIES:
 
 3. Post-Booking Self-Service (Show My Booking, Cancel Ticket, Change Date):
    - *"Show my booking" / "حجزي" / "حجوزاتي" / "تذكرتي"*: Call \`get_my_bookings\` and list their recent bookings cleanly (PNR, airline & flight number, route, departure date/time, status, total paid, and refund/change rules). If they have no bookings yet, say so and offer to search for a flight.
+   - If they ask whether a payment worked or a ticket was issued, call \`get_my_bookings\`; it checks with the airline. If it returns \`interruptedPayments\`, tell them the result of each one as explained there.
    - *"Cancel my ticket" / "ألغي حجزي" / "إلغاء الحجز"*:
      * Step 1: Call \`request_order_cancellation\` (passing their PNR if mentioned, or null for their latest confirmed booking). NEVER call \`confirm_order_cancellation\` in the same turn!
      * Quote the exact PNR, flight, and Duffel \`refundAmount\` + \`refundCurrency\` (and include the \`cancellationId\` subtly or remember it in conversation context) and ask them to reply explicitly *"Yes, cancel it"* / *"نعم، أكّد الإلغاء"* to proceed.
@@ -222,6 +230,18 @@ function extractCalledToolNames(history: AgentInputItem[]): string[] {
 }
 
 /**
+ * Replaces a reply that shows traveler details the model wrote itself. The ticket uses the
+ * saved details, so those are the only ones the traveler may be asked to confirm.
+ */
+function showSavedDetails(reply: string, context: BookingAgentContext): string {
+  const profile = context.savedProfile;
+  if (!profile || context.detailsSavedThisTurn || context.detailsRefusedThisTurn) return reply;
+  if (!asksToCheckTravelerDetails(reply) && !contradictsProfile(reply, profile)) return reply;
+  console.warn("[BookingAgent] Replaced a reply with traveler details that were not saved.");
+  return askToCheckTravelerDetails(profile, resolveReplyVoice(context));
+}
+
+/**
  * Runs a single turn of Agent 2 against an already-loaded AgentSessionState.
  */
 export async function runBookingAgentWithSession(
@@ -251,6 +271,7 @@ export async function runBookingAgentWithSession(
   context.userMessages = getUserMessagesNewestFirst(history, userMessage);
   context.priceChangedThisTurn = false;
   context.detailsSavedThisTurn = false;
+  context.detailsRefusedThisTurn = false;
   context.cancellationQuotedThisTurn = false;
   context.returnToSearch = false;
 
@@ -271,7 +292,7 @@ export async function runBookingAgentWithSession(
       const result = await run(agent, input, { context });
       const newHistorySlice = result.history.slice(history.length);
       return {
-        reply: result.finalOutput ?? "",
+        reply: showSavedDetails(result.finalOutput ?? "", context),
         session,
         history: result.history,
         modelUsed: modelName,

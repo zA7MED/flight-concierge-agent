@@ -1,17 +1,17 @@
 {
   "summary": {
-    "ranAt": "2026-12-28T20:27:01.484Z",
+    "ranAt": "2026-12-28T22:06:06.866Z",
     "passed": 7,
     "total": 7,
     "searchLatency": {
       "samples": 7,
-      "p50Ms": 1030,
-      "p95Ms": 2599
+      "p50Ms": 1073,
+      "p95Ms": 2935
     },
     "replyLatency": {
       "samples": 13,
-      "p50Ms": 2788,
-      "p95Ms": 3607
+      "p50Ms": 2528,
+      "p95Ms": 4205
     }
   },
   "results": [
@@ -24,10 +24,10 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        3129
+        3552
       ],
       "searchLatenciesMs": [
-        1030
+        1085
       ]
     },
     {
@@ -39,11 +39,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2319,
-        1788
+        4199,
+        2890
       ],
       "searchLatenciesMs": [
-        225
+        232
       ]
     },
     {
@@ -55,11 +55,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1517,
-        2114
+        2822,
+        2528
       ],
       "searchLatenciesMs": [
-        1030
+        727
       ]
     },
     {
@@ -71,11 +71,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2527,
-        3448
+        2027,
+        3071
       ],
       "searchLatenciesMs": [
-        1982
+        1877
       ]
     },
     {
@@ -87,11 +87,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1823,
-        2788
+        1845,
+        2287
       ],
       "searchLatenciesMs": [
-        877
+        1073
       ]
     },
     {
@@ -103,11 +103,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        3196,
-        3331
+        2105,
+        4205
       ],
       "searchLatenciesMs": [
-        2091
+        2935
       ]
     },
     {
@@ -119,11 +119,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2928,
-        3607
+        1903,
+        2325
       ],
       "searchLatenciesMs": [
-        2599
+        840
       ]
     }
   ]

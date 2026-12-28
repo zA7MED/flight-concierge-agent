@@ -331,6 +331,26 @@ export async function getCheckoutSessionByToken(
 }
 
 /**
+ * Lists a traveler's links whose payment was interrupted, newest first.
+ */
+export async function getFailedCheckoutSessions(
+  phoneNumber: string
+): Promise<CheckoutSession[]> {
+  const { data, error } = await getSupabaseClient()
+    .from("checkout_sessions")
+    .select("*")
+    .eq("phone_number", phoneNumber)
+    .eq("status", "failed")
+    .order("created_at", { ascending: false })
+    .limit(5);
+
+  if (error) {
+    throw new Error(`Supabase checkout lookup failed: ${error.message}`);
+  }
+  return ((data ?? []) as CheckoutSessionRow[]).map(mapCheckoutRow);
+}
+
+/**
  * Updates the status of a checkout session (e.g., pending -> confirmed).
  */
 export async function updateCheckoutSessionStatus(

@@ -10,7 +10,7 @@ import {
   getDuffelOfferById,
 } from "../config/duffel.js";
 import {
-  getBookedOrderById,
+  getBookedOrdersByPhone,
   getCheckoutSessionByToken,
   getOrCreateSession,
   getSavedProfileByPhone,
@@ -25,6 +25,15 @@ import {
   type SendWhatsAppResult,
 } from "../config/twilio.js";
 import { sendWhatsAppNotification } from "../config/whatsapp.js";
+import {
+  buildBookedOrder,
+  findBookingOfCheckout,
+  findDuffelOrder,
+  settleFailedCheckout,
+  type CheckoutRecoveryDeps,
+  type DuffelCreatedOrderLike,
+} from "../services/checkoutRecovery.js";
+import { formatBookingConfirmation, formatTripExtras } from "../services/chatMessages.js";
 import { selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
@@ -58,34 +67,18 @@ export interface DuffelLiveOfferForOrder extends BaggageOffer {
   passengers: Array<{ id: string }>;
 }
 
-export interface DuffelCreatedOrderLike {
-  id: string;
-  booking_reference: string;
-  total_amount: string;
-  total_currency: string;
-}
-
-export interface CheckoutRouteDeps {
+export interface CheckoutRouteDeps extends CheckoutRecoveryDeps {
   getCheckoutSessionByToken: (token: string) => Promise<CheckoutSession | null>;
-  updateCheckoutSessionStatus: (
-    sessionId: string,
-    status: CheckoutSession["status"]
-  ) => Promise<void>;
   switchCheckoutSessionStatus: (
     sessionId: string,
     from: CheckoutSession["status"],
     to: CheckoutSession["status"]
   ) => Promise<boolean>;
-  getSavedProfileByPhone: (phoneNumber: string) => Promise<SavedProfile | null>;
   getOrCreateSession: (phoneNumber: string) => Promise<AgentSessionState>;
   upsertSession: (session: AgentSessionState) => Promise<AgentSessionState>;
-  saveBookedOrder: (order: BookedOrder) => Promise<BookedOrder>;
-  getBookedOrderById: (orderId: string) => Promise<BookedOrder | null>;
   getDuffelOfferById: (offerId: string) => Promise<DuffelLiveOfferForOrder>;
   createDuffelOrder: (payload: CreateOrder) => Promise<DuffelCreatedOrderLike>;
-  findDuffelOrder: (checkoutSessionId: string) => Promise<DuffelCreatedOrderLike | null>;
   sendWhatsApp: (to: string, body: string) => Promise<SendWhatsAppResult>;
-  nowMs: () => number;
 }
 
 const defaultDeps: CheckoutRouteDeps = {
@@ -96,7 +89,7 @@ const defaultDeps: CheckoutRouteDeps = {
   getOrCreateSession,
   upsertSession,
   saveBookedOrder,
-  getBookedOrderById,
+  getBookedOrdersByPhone,
   getDuffelOfferById: async (offerId: string) =>
     await getDuffelOfferById(offerId),
   createDuffelOrder: async (payload: CreateOrder) => {
@@ -114,28 +107,9 @@ const defaultDeps: CheckoutRouteDeps = {
       clearTimeout(timer);
     }
   },
-  findDuffelOrder: async (checkoutSessionId: string) => {
-    const { data } = await getDuffelClient().orders.list({ limit: 50 });
-    return (
-      data.find((order) => order.metadata?.checkout_session_id === checkoutSessionId) ?? null
-    );
-  },
+  findDuffelOrder,
   sendWhatsApp: sendWhatsAppNotification,
   nowMs: () => Date.now(),
-};
-
-const DESTINATION_CITY_NAMES: Record<string, { en: string; ar: string }> = {
-  LHR: { en: "London", ar: "لندن" },
-  LGW: { en: "London", ar: "لندن" },
-  DXB: { en: "Dubai", ar: "دبي" },
-  AUH: { en: "Abu Dhabi", ar: "أبوظبي" },
-  RUH: { en: "Riyadh", ar: "الرياض" },
-  JED: { en: "Jeddah", ar: "جدة" },
-  DOH: { en: "Doha", ar: "الدوحة" },
-  CAI: { en: "Cairo", ar: "القاهرة" },
-  IST: { en: "Istanbul", ar: "إسطنبول" },
-  CDG: { en: "Paris", ar: "باريس" },
-  KWI: { en: "Kuwait", ar: "الكويت" },
 };
 
 function maskPassport(passportNumber?: string | null): string | null {
@@ -162,94 +136,46 @@ function isDuffelExpiredError(err: unknown): boolean {
 }
 
 /**
- * Explains in the traveler's language why nothing was booked.
+ * Explains in the traveler's language what went wrong.
  */
 const CHECKOUT_ERRORS = {
   price_changed: {
-    en: "The airline changed this price, so nothing was booked. Please reply to us on WhatsApp for the updated price.",
-    ar: "غيّرت شركة الطيران السعر، ولم يتم حجز أي شيء. راسلنا على واتساب للحصول على السعر الجديد.",
+    en: "The airline changed this price, so nothing was booked. Message me on WhatsApp for the new price.",
+    ar: "غيّرت شركة الطيران السعر، ولم يتم حجز أي شيء. راسلني على واتساب للحصول على السعر الجديد.",
   },
   bags_unavailable: {
-    en: "The airline no longer sells the extra bag for this flight, so nothing was booked. Please reply to us on WhatsApp for other options.",
-    ar: "لم تعد شركة الطيران توفر الشنطة الإضافية لهذه الرحلة، ولم يتم حجز أي شيء. راسلنا على واتساب لخيارات أخرى.",
+    en: "The airline no longer sells the extra bag for this flight, so nothing was booked. Message me on WhatsApp for other options.",
+    ar: "لم تعد شركة الطيران توفر الشنطة الإضافية لهذه الرحلة، ولم يتم حجز أي شيء. راسلني على واتساب لخيارات أخرى.",
+  },
+  expired: {
+    en: "This link has expired and nothing was booked. Message me on WhatsApp for the latest prices.",
+    ar: "انتهت صلاحية هذا الرابط ولم يتم حجز أي شيء. راسلني على واتساب للحصول على أحدث الأسعار.",
+  },
+  not_issued: {
+    en: "This payment did not go through: no ticket was issued and nothing was charged. Message me on WhatsApp for a new link.",
+    ar: "لم تكتمل عملية الدفع: لم تصدر تذكرة ولم يتم خصم أي مبلغ. راسلني على واتساب للحصول على رابط جديد.",
+  },
+  refused: {
+    en: "The airline did not accept this booking, so nothing was booked. Try again, or message me on WhatsApp.",
+    ar: "لم تقبل شركة الطيران هذا الحجز، ولم يتم حجز أي شيء. حاول مرة أخرى أو راسلني على واتساب.",
   },
   in_progress: {
-    en: "This booking is already being processed. Please don't pay again; check WhatsApp for your confirmation or message us there.",
-    ar: "هذا الحجز قيد المعالجة. لا تكرر الدفع، وتابع واتساب لوصول التأكيد أو راسلنا هناك.",
+    en: "This booking is still being processed. Don't pay again. Open this link again in a few minutes, or ask me on WhatsApp to show your booking.",
+    ar: "هذا الحجز قيد المعالجة. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني على واتساب عرض حجزك.",
   },
   unknown: {
-    en: "The airline did not confirm whether your ticket was issued. Please don't book again; message us on WhatsApp so we can check it.",
-    ar: "لم تؤكد شركة الطيران إصدار التذكرة. لا تحجز مرة أخرى، وراسلنا على واتساب لنتحقق.",
+    en: "The airline has not confirmed your ticket yet. Don't pay again. Open this link again in a few minutes, or ask me on WhatsApp to show your booking.",
+    ar: "لم تؤكد شركة الطيران تذكرتك بعد. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني على واتساب عرض حجزك.",
+  },
+  no_traveler: {
+    en: "Your traveler details are missing, so nothing was booked. Message me on WhatsApp to add them.",
+    ar: "بيانات المسافر غير موجودة، ولم يتم حجز أي شيء. راسلني على واتساب لإضافتها.",
+  },
+  server_error: {
+    en: "Something went wrong. Before paying again, ask me on WhatsApp to show your booking.",
+    ar: "حدث خطأ. قبل أن تدفع مرة أخرى، اطلب مني على واتساب عرض حجزك.",
   },
 } as const;
-
-/**
- * Formats the post-PNR WhatsApp E-ticket confirmation message (bilingual EN/AR).
- */
-export function buildConfirmationWhatsAppMessage(
-  order: BookedOrder,
-  language: SupportedLanguage
-): string {
-  const f = order.flight;
-  const depDate = f.departureTime.slice(0, 10);
-  const depTime = f.departureTime.slice(11, 16);
-  const arrTime = f.arrivalTime.slice(11, 16);
-
-  if (language === "ar") {
-    return [
-      `🎉 *تم تأكيد حجزك بنجاح!*`,
-      `• *رقم الحجز (PNR):* \`${order.bookingReferencePNR}\``,
-      `• *رقم طلب Duffel:* ${order.duffelOrderId}`,
-      `• *المسافر:* ${order.passenger.givenName} ${order.passenger.familyName}`,
-      `• *الرحلة:* ${f.airlineName} (${f.flightNumber})`,
-      `• *المسار:* ${f.originIata} ← ${f.destinationIata} | ${depDate} (${depTime} - ${arrTime})`,
-      `• *الإجمالي المدفوع:* ${order.totalPaid.toFixed(2)} ${order.currency}`,
-      ``,
-      `🛡️ *حماية التأخير التلقائية مفعّلة:* نراقب رحلتك على مدار الساعة وسننبهك فوراً ببدائل جاهزة لو حصل أي تأخير أو إلغاء.`,
-    ].join("\n");
-  }
-
-  return [
-    `🎉 *Booking Confirmed — Official E-Ticket Issued!*`,
-    `• *Airline PNR:* \`${order.bookingReferencePNR}\``,
-    `• *Duffel Order ID:* ${order.duffelOrderId}`,
-    `• *Traveler:* ${order.passenger.givenName} ${order.passenger.familyName}`,
-    `• *Flight:* ${f.airlineName} (${f.flightNumber})`,
-    `• *Route:* ${f.originIata} → ${f.destinationIata} | ${depDate} (${depTime} - ${arrTime})`,
-    `• *Total Paid (All-In):* ${order.totalPaid.toFixed(2)} ${order.currency}`,
-    ``,
-    `🛡️ *Autonomous Disruption Protection Active:* We're monitoring your flight 24/7 and will alert you immediately with luggage-matched backup flights if a delay or cancellation hits.`,
-  ].join("\n");
-}
-
-/**
- * Formats the single Phase 2 Hotel & eSIM cross-sell teaser message sent right after PNR issuance.
- */
-export function buildPhase2UpsellMessage(
-  destinationIata: string,
-  language: SupportedLanguage
-): string {
-  const city = DESTINATION_CITY_NAMES[destinationIata.toUpperCase()] ?? {
-    en: destinationIata.toUpperCase(),
-    ar: destinationIata.toUpperCase(),
-  };
-
-  if (language === "ar") {
-    return [
-      `✨ *جهّز رحلتك إلى ${city.ar} (معاينة المرحلة الثانية)*`,
-      `• 🏨 *فنادق مختارة عبر Duffel Stays:* فنادق 4 و 5 نجوم قرب وسط ${city.ar} مع إلغاء مجاني.`,
-      `• 📶 *شريحة eSIM فورية عبر Airalo:* باقة إنترنت 5GB في ${city.ar} تتفعّل بمجرد الهبوط بدون تجوال.`,
-      `_قريباً في تطبيق iOS القادم بحجز فوري بضغطة واحدة عبر Apple Pay!_`,
-    ].join("\n");
-  }
-
-  return [
-    `✨ *Complete your ${city.en} trip (Phase 2 Preview)*`,
-    `• 🏨 *Curated Hotels (Duffel Stays):* Hand-picked 4★ & 5★ stays in central ${city.en} with free cancellation.`,
-    `• 📶 *Instant Roaming eSIM (Airalo):* 5GB high-speed ${city.en} data eSIM ready the moment you land.`,
-    `_Coming soon with 1-tap Apple Pay inside our flagship Phase 2 iOS app!_`,
-  ].join("\n");
-}
 
 function buildDuffelOrderPayload(
   liveOffer: DuffelLiveOfferForOrder,
@@ -314,6 +240,26 @@ export function createCheckoutRouter(
 ): Router {
   const router = Router();
 
+  /** Finishes an interrupted payment, and sends the confirmation that was never sent. */
+  const settle = async (
+    checkout: CheckoutSession,
+    session: AgentSessionState | null,
+    language: SupportedLanguage
+  ) => {
+    const settled = await settleFailedCheckout(checkout, deps);
+    if (settled.status === "booked") {
+      if (session) {
+        session.latestOrderId = settled.order.id;
+        session.activeCheckoutSessionId = null;
+        await deps.upsertSession(session).catch(() => undefined);
+      }
+      await deps
+        .sendWhatsApp(checkout.phoneNumber, formatBookingConfirmation(settled.order, language))
+        .catch(() => undefined);
+    }
+    return settled.status;
+  };
+
   /**
    * Serves the mobile-first 1-page "Confirm & Pay (3DS Sim)" HTML page.
    */
@@ -347,11 +293,27 @@ export function createCheckoutRouter(
       const language: SupportedLanguage =
         session?.language ?? profile?.preferredLanguage ?? "en";
 
-      // If already confirmed, return existing booking reference cleanly (no double-charge)
+      if (checkout.status === "failed") {
+        const result = await settle(checkout, session, language);
+        if (result === "unknown") {
+          res.status(409).json({ language, error: CHECKOUT_ERRORS.in_progress[language] });
+          return;
+        }
+        if (result === "not_booked") {
+          res.status(410).json({
+            expired: true,
+            reason: "not_issued",
+            language,
+            error: CHECKOUT_ERRORS.not_issued[language],
+          });
+          return;
+        }
+        checkout.status = "confirmed";
+      }
+
+      // If already confirmed, show the booking made with this link (no double-charge)
       if (checkout.status === "confirmed") {
-        const existingOrder = session?.latestOrderId
-          ? await deps.getBookedOrderById(session.latestOrderId).catch(() => null)
-          : null;
+        const existingOrder = await findBookingOfCheckout(checkout, deps).catch(() => null);
 
         res.status(200).json({
           sessionId: checkout.sessionId,
@@ -377,11 +339,6 @@ export function createCheckoutRouter(
         return;
       }
 
-      if (checkout.status === "failed") {
-        res.status(409).json({ language, error: CHECKOUT_ERRORS.in_progress[language] });
-        return;
-      }
-
       const now = deps.nowMs();
       const sessionExpired =
         checkout.status === "expired" ||
@@ -397,8 +354,7 @@ export function createCheckoutRouter(
         res.status(410).json({
           expired: true,
           language,
-          error:
-            "This flight offer or checkout link has expired. Please message us on WhatsApp to refresh live prices.",
+          error: CHECKOUT_ERRORS.expired[language],
         });
         return;
       }
@@ -445,16 +401,40 @@ export function createCheckoutRouter(
     if (body.acceptFareRules !== true) {
       res.status(400).json({
         error:
-          "Explicit fare-rules and all-in True Cost confirmation (acceptFareRules=true) is required before ticketing.",
+          "Please confirm the traveler details, total price and fare rules first (acceptFareRules=true).",
       });
       return;
     }
 
+    let language: SupportedLanguage = "en";
     try {
       const checkout = await deps.getCheckoutSessionByToken(token);
       if (!checkout) {
         res.status(404).json({ error: "Checkout session not found." });
         return;
+      }
+
+      const [profile, session] = await Promise.all([
+        deps.getSavedProfileByPhone(checkout.phoneNumber),
+        deps.getOrCreateSession(checkout.phoneNumber),
+      ]);
+      language = session.language ?? profile?.preferredLanguage ?? "en";
+
+      if (checkout.status === "failed") {
+        const result = await settle(checkout, session, language);
+        if (result === "unknown") {
+          res.status(409).json({ error: CHECKOUT_ERRORS.in_progress[language] });
+          return;
+        }
+        if (result === "not_booked") {
+          res.status(410).json({
+            expired: true,
+            reason: "not_issued",
+            error: CHECKOUT_ERRORS.not_issued[language],
+          });
+          return;
+        }
+        checkout.status = "confirmed";
       }
 
       // Replay / double-booking guard
@@ -479,28 +459,13 @@ export function createCheckoutRouter(
         }
         res.status(410).json({
           expired: true,
-          error:
-            "This flight offer has expired before confirmation. Please ask on WhatsApp for refreshed fares.",
+          error: CHECKOUT_ERRORS.expired[language],
         });
-        return;
-      }
-
-      const [profile, session] = await Promise.all([
-        deps.getSavedProfileByPhone(checkout.phoneNumber),
-        deps.getOrCreateSession(checkout.phoneNumber),
-      ]);
-      const language: SupportedLanguage =
-        session.language ?? profile?.preferredLanguage ?? "en";
-
-      if (checkout.status === "failed") {
-        res.status(409).json({ error: CHECKOUT_ERRORS.in_progress[language] });
         return;
       }
 
       if (!profile) {
-        res.status(422).json({
-          error: "Saved traveler profile not found for this checkout session.",
-        });
+        res.status(422).json({ error: CHECKOUT_ERRORS.no_traveler[language] });
         return;
       }
 
@@ -513,8 +478,7 @@ export function createCheckoutRouter(
           await deps.updateCheckoutSessionStatus(checkout.sessionId, "expired");
           res.status(410).json({
             expired: true,
-            error:
-              "Duffel reported that this flight offer expired. Please ask on WhatsApp for fresh options.",
+            error: CHECKOUT_ERRORS.expired[language],
           });
           return;
         }
@@ -525,8 +489,7 @@ export function createCheckoutRouter(
         await deps.updateCheckoutSessionStatus(checkout.sessionId, "expired");
         res.status(410).json({
           expired: true,
-          error:
-            "This flight offer just expired on Duffel. Please ask on WhatsApp for fresh options.",
+          error: CHECKOUT_ERRORS.expired[language],
         });
         return;
       }
@@ -584,7 +547,7 @@ export function createCheckoutRouter(
           );
           res.status(expired ? 410 : 502).json({
             ...(expired ? { expired } : {}),
-            error: `Airline booking failed in Duffel Sandbox: ${errMsg}`,
+            error: CHECKOUT_ERRORS[expired ? "expired" : "refused"][language],
           });
           return;
         }
@@ -597,19 +560,7 @@ export function createCheckoutRouter(
         duffelOrder = existing;
       }
 
-      const bookedOrder: BookedOrder = {
-        id: `ord_local_${crypto.randomUUID()}`,
-        duffelOrderId: duffelOrder.id,
-        bookingReferencePNR: duffelOrder.booking_reference,
-        phoneNumber: checkout.phoneNumber,
-        passenger: profile,
-        flight: checkout.flightSummary,
-        totalPaid: checkout.flightSummary.trueCost.totalTrueCost,
-        currency:
-          duffelOrder.total_currency || checkout.flightSummary.trueCost.currency,
-        status: "confirmed",
-        createdAt: new Date(deps.nowMs()).toISOString(),
-      };
+      const bookedOrder = buildBookedOrder(checkout, duffelOrder, profile, deps.nowMs());
 
       // The ticket exists now, so a database problem must not look like a failed booking
       let savedOrder = bookedOrder;
@@ -626,14 +577,8 @@ export function createCheckoutRouter(
         );
       }
 
-      const confirmationMsg = buildConfirmationWhatsAppMessage(
-        savedOrder,
-        language
-      );
-      const upsellMsg = buildPhase2UpsellMessage(
-        savedOrder.flight.destinationIata,
-        language
-      );
+      const confirmationMsg = formatBookingConfirmation(savedOrder, language);
+      const upsellMsg = formatTripExtras(savedOrder.flight.destinationIata, language);
 
       const waTicketResult = await deps.sendWhatsApp(
         checkout.phoneNumber,
@@ -666,7 +611,7 @@ export function createCheckoutRouter(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[CheckoutRoutes] POST /api/confirm-booking error: ${msg}`);
-      res.status(500).json({ error: `Booking confirmation failed: ${msg}` });
+      res.status(500).json({ error: CHECKOUT_ERRORS.server_error[language] });
     }
   });
 

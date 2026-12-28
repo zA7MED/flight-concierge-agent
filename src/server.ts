@@ -29,6 +29,32 @@ export interface CreateAppOptions {
   checkoutDeps?: CheckoutRouteDeps;
 }
 
+/** A simple text page in the colors of the logo. */
+function renderTextPage(title: string, bodyHtml: string): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#A900C7">
+<title>${title} | Najm</title>
+<style>
+body { margin: 0; background: #f8f4fb; color: #1f0a33; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; line-height: 1.6; }
+header { background: linear-gradient(180deg, #a900c7 0%, #52009e 100%); color: #fff; padding: 28px 16px; }
+header > div, main { max-width: 680px; margin: 0 auto; }
+header h1 { margin: 4px 0 0; font-size: 28px; line-height: 1.2; }
+main { padding: 12px 16px 40px; }
+h2 { color: #52009e; font-size: 20px; margin: 28px 0 8px; }
+a { color: #7d00b3; }
+</style>
+</head>
+<body>
+<header><div>Najm<h1>${title}</h1></div></header>
+<main>${bodyHtml}</main>
+</body>
+</html>`;
+}
+
 /**
  * Builds the configured Express application (exported for unit/integration testing).
  */
@@ -85,7 +111,10 @@ export function createApp(options?: CreateAppOptions): Express {
       .status(200)
       .type("text/html")
       .send(
-        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Privacy Policy — Flight Concierge Agent</title></head><body style="font-family:sans-serif;max-width:680px;margin:40px auto;padding:0 16px;line-height:1.6"><h1>Privacy Policy — Flight Concierge Agent</h1><p>Flight Concierge Agent is a Round 1 sandbox prototype operating with Duffel Sandbox test inventory. Traveler data is stored in an access-controlled Supabase database and never shared with third parties outside sandbox flight search and booking APIs. No real credit card numbers are collected or stored.</p></body></html>`
+        renderTextPage(
+          "Privacy Policy",
+          `<p>Najm is a WhatsApp flight assistant. This is a test version: it uses test flights, and no real card is charged.</p><h2>What we store</h2><ul><li>Your WhatsApp number and your chat messages</li><li>Your traveler details: name, date of birth, email and, if the flight needs it, passport number, expiry date and nationality</li><li>Your searches, bookings and flight changes</li></ul><p>We never ask for or store card numbers.</p><h2>Who receives your data</h2><ul><li><strong>Google (Gemini API)</strong>: reads your messages, and any details you write in them, to understand and answer you. On Google's free plan, Google may use this content to improve its products and people may review it.</li><li><strong>Meta (WhatsApp)</strong>: delivers the messages.</li><li><strong>Duffel</strong>: receives your trip and traveler details to search and book flights with airlines.</li><li><strong>Supabase</strong>: stores our database.</li><li><strong>Vercel</strong>: runs our website and server.</li></ul><p>We do not sell your data or use it for ads.</p><h2>Delete your data</h2><p>See <a href="/data-deletion">how to delete your data</a>. During this test, please do not send information you would not want these services to process.</p>`
+        )
       );
   });
 
@@ -94,7 +123,10 @@ export function createApp(options?: CreateAppOptions): Express {
       .status(200)
       .type("text/html")
       .send(
-        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Data Deletion Instructions — Flight Concierge Agent</title></head><body style="font-family:sans-serif;max-width:680px;margin:40px auto;padding:0 16px;line-height:1.6"><h1>User Data Deletion Instructions</h1><p>To delete your chat session history immediately, send the word <strong>reset</strong> to our WhatsApp concierge. To delete your saved traveler profile and order records, contact the project team and your Supabase records will be permanently removed.</p></body></html>`
+        renderTextPage(
+          "Delete Your Data",
+          `<p>To delete your chat history, send the word <strong>reset</strong> to Najm on WhatsApp. This does not delete your traveler details or bookings.</p><p>To delete those too, contact the project team from the same WhatsApp number. We delete them by hand.</p><p>This does not delete copies already received by WhatsApp, Google or Duffel. Their own privacy policies apply. See our <a href="/privacy">privacy policy</a>.</p>`
+        )
       );
   });
 

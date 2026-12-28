@@ -5,7 +5,9 @@ import {
   ALL_TRIP_QUESTIONS,
   askForTravelerDetails,
   askForTripDetails,
+  askToCheckTravelerDetails,
   findAskedTripDetails,
+  formatBookingConfirmation,
   formatFlightOptions,
   getIntro,
 } from "../services/chatMessages.js";
@@ -14,31 +16,48 @@ import {
   createMemoryInboxStore,
   createMessageInbox,
 } from "../services/messageInbox.js";
-import { checkTravelerDetails } from "../services/travelerDetails.js";
-import type { RankedFlight, SavedProfile } from "../types.js";
+import {
+  checkTravelerDetails,
+  contradictsProfile,
+  type TravelerDetails,
+} from "../services/travelerDetails.js";
+import { asksForGroup } from "../services/travelerEvidence.js";
+import type { BookedOrder, RankedFlight, SavedProfile } from "../types.js";
 
 const VOICES = ["en", "ar", "gulf", "egyptian"] as const;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function testMessages() {
-  const flight = {
-    rank: 1,
-    airlineName: "Emirates",
-    flightNumber: "EK001",
-    originIata: "DXB",
-    destinationIata: "LHR",
-    departureTime: "2027-01-08T07:45:00",
-    arrivalTime: "2027-01-08T12:05:00",
-    durationMinutes: 440,
+const flight = {
+  rank: 1,
+  airlineName: "Emirates",
+  flightNumber: "EK001",
+  originIata: "DXB",
+  destinationIata: "LHR",
+  departureTime: "2027-01-08T07:45:00",
+  arrivalTime: "2027-01-08T12:05:00",
+  durationMinutes: 440,
+  stops: 0,
+  checkedBagsIncluded: 1,
+  extraBagWeightKg: 23,
+  fareRules: { refundable: true, refundFee: "40.00 USD", changeable: true, changePenaltySummary: "Changeable (50 USD fee)" },
+  trueCost: {
+    baseFare: 300, mandatoryBagFee: 20, conciergeFee: 5, totalTrueCost: 325, currency: "USD",
+  },
+} as unknown as RankedFlight;
+const roundTrip = {
+  ...flight,
+  returnFlight: {
+    flightNumber: "EK002",
+    originIata: "LHR",
+    destinationIata: "DXB",
+    departureTime: "2027-01-15T14:20:00",
+    arrivalTime: "2027-01-16T01:15:00",
+    durationMinutes: 415,
     stops: 0,
-    checkedBagsIncluded: 1,
-    extraBagWeightKg: 23,
-    fareRules: { refundable: true, refundFee: "40.00 USD", changeable: true, changePenaltySummary: "Changeable (50 USD fee)" },
-    trueCost: {
-      baseFare: 300, mandatoryBagFee: 20, conciergeFee: 5, totalTrueCost: 325, currency: "USD",
-    },
-  } as unknown as RankedFlight;
+  },
+} as RankedFlight;
 
+function testMessages() {
   for (const voice of VOICES) {
     assert.match(getIntro(voice), /Najm|نجم/);
 
@@ -84,6 +103,82 @@ function testTitleCorrection() {
     check("book for Ms Sara", { givenName: "Sara" }).accepted.title, undefined,
     "someone else's title never replaces the traveler's own"
   );
+}
+
+function testCorrections() {
+  const profile = {
+    title: "mr", givenName: "Omar", familyName: "Khaled", dateOfBirth: "1992-11-03",
+    email: "omar@example.com", passportNumber: "A1234567", nationality: "EG",
+  } as SavedProfile;
+  const check = (messages: string[], details: TravelerDetails) =>
+    checkTravelerDetails(details, profile, messages, Date.now());
+
+  // The traveler wrote the new value just now, in English or Arabic, or in the message before
+  for (const [messages, details] of [
+    [["it's the 4th not the 3rd"], { dateOfBirth: "1992-11-04" }],
+    [["لا، تاريخ ميلادي ٤ نوفمبر"], { dateOfBirth: "1992-11-04" }],
+    [["yes change it", "should be omar.k@example.com"], { email: "omar.k@example.com" }],
+    [["it's Omer"], { givenName: "Omer" }],
+    [["family name is Khalid"], { familyName: "Khalid" }],
+    [["the other way around: Khaled Omar"], { givenName: "Khaled", familyName: "Omar" }],
+    [["my name is Ahmed Samir"], { givenName: "Ahmed", familyName: "Samir" }],
+    [["اسمي Ahmed Samir"], { givenName: "Ahmed", familyName: "Samir" }],
+    [["passport is B7654321"], { passportNumber: "B7654321" }],
+  ] as Array<[string[], TravelerDetails]>) {
+    assert.deepEqual(check(messages, details).accepted, details, messages[0]);
+  }
+  // Correcting the name may change the title that was worked out from it
+  assert.equal(check(["my name is Sara Khaled"], { title: "ms", givenName: "Sara" }).accepted.title, "ms");
+
+  // The model may not change details on its own, or replace the traveler with someone else
+  assert.deepEqual(check(["yes"], { email: "x@example.com" }).notCorrected, ["email"]);
+  assert.deepEqual(check(["born 4/11/2020"], { dateOfBirth: "2020-11-04" }).invalid, ["dateOfBirth"]);
+  for (const [message, details] of [
+    ["book for Sara Ali", { givenName: "Sara", familyName: "Ali" }],
+    ["my wife's email is sara@example.com", { email: "sara@example.com" }],
+    ["احجز لزوجتي, sara@example.com", { email: "sara@example.com" }],
+  ] as Array<[string, TravelerDetails]>) {
+    const result = check([message], details);
+    assert.deepEqual([result.otherTraveler, result.accepted], [true, {}], message);
+  }
+
+  // A reply may not show details that were not saved
+  assert.equal(contradictsProfile("• Date of birth: 4 November 1992", profile), true);
+  assert.equal(contradictsProfile("• تاريخ الميلاد: ٤ نوفمبر ١٩٩٢", profile), true);
+  assert.equal(contradictsProfile("I changed your email to *x@example.com*.", profile), true);
+  assert.equal(contradictsProfile(askToCheckTravelerDetails(profile, "en"), profile), false);
+  assert.equal(contradictsProfile("Departure: 20 January 2027, 14:42", profile), false);
+}
+
+function testGroups() {
+  for (const message of [
+    "Dubai to London for 2 adults and 1 child", "me and my wife want to fly to London", "3 of us",
+    "ابي رحلة لندن مع عيالي", "رحلة لشخصين", "انا ومراتي رايحين دبي", "٣ أشخاص", "معانا طفل",
+  ]) {
+    assert.equal(asksForGroup([message]), true, message);
+  }
+  for (const message of [
+    "Dubai to London on 20 January, 2 bags", "Business class from Riyadh to Istanbul with 2 checked bags please",
+    "ابي رحلة من دبي للندن مع شنطتين", "عايز اسافر لوحدي", "1 adult", "my family name is Ali",
+  ]) {
+    assert.equal(asksForGroup([message]), false, message);
+  }
+}
+
+function testConfirmation() {
+  const order = {
+    bookingReferencePNR: "ABC123", totalPaid: 460, currency: "USD",
+    passenger: { givenName: "Omar", familyName: "Khaled" },
+    flight: roundTrip,
+  } as unknown as BookedOrder;
+  for (const language of ["en", "ar"] as const) {
+    const text = formatBookingConfirmation(order, language);
+    for (const leg of [roundTrip, roundTrip.returnFlight!]) {
+      assert.ok(text.includes(leg.flightNumber) && text.includes(leg.departureTime.slice(11, 16)));
+    }
+    assert.ok(text.includes("ABC123"));
+    assert.doesNotMatch(text, /24\/7|monitor|نراقب|Duffel|🎉/i);
+  }
 }
 
 async function testInbox() {
@@ -153,6 +248,9 @@ async function testInbox() {
 async function main() {
   testMessages();
   testTitleCorrection();
+  testCorrections();
+  testGroups();
+  testConfirmation();
   await testInbox();
   console.log("All chat message tests passed.");
 }

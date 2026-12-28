@@ -9,6 +9,7 @@ import {
 import { getSavedProfileByPhone, upsertSession } from "../config/supabase.js";
 import { resolveReplyVoice } from "../services/arabicDialect.js";
 import {
+  addOneAdultNotice,
   askForTripDetails,
   formatAlternatives,
   formatFlightOptions,
@@ -17,6 +18,7 @@ import {
 } from "../services/chatMessages.js";
 import { duffelOfferSource, resolveSelectedFlight } from "../services/offerRefresh.js";
 import {
+  asksForGroup,
   findMissingTripDetails,
   findUnsupportedDetails,
 } from "../services/travelerEvidence.js";
@@ -204,10 +206,14 @@ export const askTripDetailsTool = tool({
       context.lastRankedFlights = [];
       await upsertSession(context);
     }
+    const voice = context ? resolveReplyVoice(context) : "en";
+    const questions = askForTripDetails(missing, voice);
     return {
       status: "asked" as const,
       missing,
-      replyText: askForTripDetails(missing, context ? resolveReplyVoice(context) : "en"),
+      replyText: asksForGroup(context?.userMessages ?? [])
+        ? addOneAdultNotice(questions, voice)
+        : questions,
     };
   },
 });
@@ -313,6 +319,8 @@ export const searchTrueCostFlightsTool = tool({
 
     await saveSearch(rankedFlights);
 
+    const voice = context ? resolveReplyVoice(context) : "en";
+    const options = formatFlightOptions(rankedFlights, criteria.checkedBags, voice);
     return {
       offerRequestId: offerRequest.id,
       totalRawOffers: rawOffers.length,
@@ -321,11 +329,9 @@ export const searchTrueCostFlightsTool = tool({
       rankedFlights,
       ...(rankedFlights.length > 0
         ? {
-            replyText: formatFlightOptions(
-              rankedFlights,
-              criteria.checkedBags,
-              context ? resolveReplyVoice(context) : "en"
-            ),
+            replyText: asksForGroup(context?.userMessages ?? [])
+              ? addOneAdultNotice(options, voice)
+              : options,
           }
         : {}),
     };

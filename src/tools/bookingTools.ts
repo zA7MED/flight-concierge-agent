@@ -23,9 +23,11 @@ import {
   type SelectionResult,
 } from "../services/offerRefresh.js";
 import { resolveReplyVoice } from "../services/arabicDialect.js";
+import { settleFailedCheckouts } from "../services/checkoutRecovery.js";
 import {
   askForTravelerDetails,
   askToCheckTravelerDetails,
+  explainOneTraveler,
   formatAlternatives,
   formatCheckoutLink,
 } from "../services/chatMessages.js";
@@ -68,6 +70,7 @@ export interface BookingAgentContext extends AgentSessionState {
   userMessages?: string[];
   priceChangedThisTurn?: boolean; // The traveler has not seen the new price yet
   detailsSavedThisTurn?: boolean; // The traveler has not checked them yet
+  detailsRefusedThisTurn?: boolean; // The reply may name a value that was not saved
   cancellationQuotedThisTurn?: boolean; // The traveler has not seen the refund quote yet
   returnToSearch?: boolean;
 }
@@ -113,6 +116,7 @@ export interface BookingToolDeps {
   createCheckoutSession: (checkout: CheckoutSession) => Promise<CheckoutSession>;
   upsertSession: (session: AgentSessionState) => Promise<AgentSessionState>;
   getBookedOrdersByPhone?: (phoneNumber: string, limit?: number) => Promise<BookedOrder[]>;
+  settleFailedCheckouts?: typeof settleFailedCheckouts;
   updateBookedOrderStatus?: (orderId: string, status: BookedOrder["status"]) => Promise<void>;
   createDuffelOrderCancellation?: (duffelOrderId: string) => Promise<DuffelCancellationQuoteLike>;
   listDuffelOrderCancellations?: (duffelOrderId: string) => Promise<DuffelCancellationQuoteLike[]>;
@@ -131,6 +135,7 @@ const defaultDeps: BookingToolDeps = {
   createCheckoutSession,
   upsertSession,
   getBookedOrdersByPhone,
+  settleFailedCheckouts,
   updateBookedOrderStatus,
   createDuffelOrderCancellation: async (duffelOrderId: string) => {
     const res = await getDuffelClient().orderCancellations.create({
@@ -675,7 +680,7 @@ export async function executeCreateCheckoutLink(
     flightSummary: snapshotFlight,
     replyText: formatCheckoutLink(
       saved,
-      `${profile.givenName} ${profile.familyName}`,
+      profile,
       resolveReplyVoice(session)
     ),
     safetyNotice:
@@ -746,6 +751,10 @@ export async function executeSaveTravelerDetails(
     session.userMessages ?? [],
     deps.nowMs()
   );
+  const voice = resolveReplyVoice(session);
+  if (profile && problems.otherTraveler) {
+    return { saved: false, ...problems, replyText: explainOneTraveler(profile, voice) };
+  }
   const merged = {
     ...profile,
     ...accepted,
@@ -760,8 +769,26 @@ export async function executeSaveTravelerDetails(
   const passportRequired = session.lastRankedFlights.some((flight) => flight.passportRequired);
   const missing = getMissingPassengerFields(merged, passportRequired);
   const hasProblems = problems.invalid.length > 0 || problems.notSaid.length > 0;
-  const voice = resolveReplyVoice(session);
+  session.detailsRefusedThisTurn = hasProblems;
   const askTravelerText = hasProblems ? null : askForTravelerDetails(missing, voice);
+  const details = {
+    title: merged.title,
+    fullName: `${merged.givenName} ${merged.familyName}`,
+    dateOfBirth: merged.dateOfBirth,
+    email: merged.email,
+    nationality: merged.nationality ?? null,
+  };
+  if (missing.length === 0 && !hasProblems && Object.keys(accepted).length === 0) {
+    return {
+      saved: false,
+      ...problems,
+      details,
+      message:
+        problems.notCorrected.length > 0
+          ? "Nothing was changed: the traveler did not write these new values in their latest messages. The details above are the saved ones. If they say something is wrong, ask them to write the correct value. If they said the details are correct, go on with the booking."
+          : "Nothing to change: the details above are already saved. If the traveler said they are correct, go on with the booking.",
+    };
+  }
   if (getMissingPassengerFields(merged).length > 0 || Object.keys(accepted).length === 0) {
     if (missing.length === 1 && missing[0] === "title") {
       return {
@@ -790,13 +817,7 @@ export async function executeSaveTravelerDetails(
   return {
     saved: true,
     ...problems,
-    details: {
-      title: merged.title,
-      fullName: `${merged.givenName} ${merged.familyName}`,
-      dateOfBirth: merged.dateOfBirth,
-      email: merged.email,
-      nationality: merged.nationality ?? null,
-    },
+    details,
     ...(missing.length > 0 ? { missing } : {}),
     ...(hasProblems
       ? {
@@ -848,10 +869,26 @@ export async function executeGetMyBookings(
     };
   }
 
+  // First, so a ticket whose payment was interrupted is already in the list below
+  const interrupted =
+    (await deps.settleFailedCheckouts?.(session.phoneNumber).catch(() => [])) ?? [];
   const fetchOrders = deps.getBookedOrdersByPhone ?? defaultDeps.getBookedOrdersByPhone!;
   const orders = await fetchOrders(session.phoneNumber, 5);
 
   return {
+    ...(interrupted.length > 0
+      ? {
+          interruptedPayments: interrupted.map(({ status, checkout }) => ({
+            result: status,
+            airlineName: checkout.flightSummary.airlineName,
+            route: `${checkout.flightSummary.originIata}-${checkout.flightSummary.destinationIata}`,
+            departureTime: checkout.flightSummary.departureTime,
+            triedAt: checkout.createdAt,
+          })),
+          interruptedPaymentsMessage:
+            "Tell the traveler about each one. booked: the ticket was issued and is in bookings. not_booked: no ticket was issued and nothing was charged, so they can book again. unknown: the airline has not confirmed yet, so they must not pay again and should ask in a few minutes.",
+        }
+      : {}),
     found: orders.length > 0,
     count: orders.length,
     bookings: orders.map((o) => ({
@@ -1086,7 +1123,7 @@ export function createBookingTools(deps: BookingToolDeps = defaultDeps) {
   const saveTravelerDetailsTool = tool({
     name: "save_traveler_details",
     description:
-      "Save the traveler's own passenger details once they have written all of them. Only use values from their messages.",
+      "Save the traveler's own passenger details, or correct a saved one they say is wrong. Only use values from their messages. When correcting, pass only the corrected values and null for the rest.",
     parameters: saveTravelerDetailsParams,
     execute: async (input, runContext?: RunContext<BookingAgentContext>) =>
       executeSaveTravelerDetails(input, runContext?.context, deps),
@@ -1106,7 +1143,7 @@ export function createBookingTools(deps: BookingToolDeps = defaultDeps) {
   const getMyBookingsTool = tool({
     name: "get_my_bookings",
     description:
-      "Retrieve the current traveler's confirmed and past flight bookings (PNR, flight details, total paid, status, and airline refund/change rules) from Supabase.",
+      "Retrieve the current traveler's confirmed and past flight bookings (PNR, flight details, total paid, status, and airline refund/change rules) from Supabase. Also checks whether an interrupted payment produced a ticket.",
     parameters: z.object({}),
     execute: async (_input, runContext?: RunContext<BookingAgentContext>) =>
       executeGetMyBookings(runContext?.context, deps),

@@ -14,17 +14,21 @@ To pass Round 1 filtering, our submission must prove **true agentic autonomy and
 
 | Day | Primary Objective | Key Milestones | End-of-Day Qualification Gate | 
 | ----- | ----- | ----- | ----- | 
-| **Day 1: Foundation & Setup** | Lock contracts, spin up \$0 accounts, and test raw flight search | • Initialize GitHub repo and lock `src/types.ts`  • Set up Google AI Studio (`gemini-3.8-flash`), Duffel Sandbox, Supabase, and Twilio WhatsApp Sandbox  • Seed 2 mock traveler profiles in Supabase (`Ahmed` & `Sara`) | All API keys active; Duffel Sandbox returns real flight offers. | 
-| **Day 2: Search, True-Cost & UI** | Build deterministic price ranking and the safety-gate confirmation page | • Build `trueCostRanker.ts` (base fare + checked bag + layover penalty + flat economy concierge fee)  • Wire Agent 1 for English & Gulf Arabic slot-filling  • Build `public/checkout.html` (1-page "Confirm & Pay") and `public/simulator.html` (1-button delay trigger) | Texting a route on WhatsApp returns the Top 3 True-Cost flights. | 
+| **Day 1: Foundation & Setup** | Lock contracts, spin up \$0 accounts, and test raw flight search | • Initialize GitHub repo and lock `src/types.ts`  • Set up Google AI Studio (`gemini-3.8-flash`), Duffel Sandbox, Supabase, and the WhatsApp Cloud API test number  • Seed 2 mock traveler profiles in Supabase (`Ahmed` & `Sara`) | All API keys active; Duffel Sandbox returns real flight offers. | 
+| **Day 2: Search, True-Cost & UI** | Build deterministic price ranking and the safety-gate confirmation page | • Build `trueCostRanker.ts` (base fare + checked bag + layover penalty + flat economy concierge fee)  • Wire Agent 1 for English & Gulf Arabic slot-filling  • Build `public/checkout.html` (1-page "Confirm & Pay") and `public/simulator.html` (1-button delay trigger) | Texting a route on WhatsApp returns the Top 2 True-Cost flights. | 
 | **Day 3: Real PNR Issuance** | Connect explicit user approval to live Duffel Sandbox ticketing | • Connect `POST /api/confirm-booking` to Duffel `POST /air/orders`  • Store confirmed PNR in Supabase and send WhatsApp e-ticket + Phase 2 hotel/eSIM upsell teaser  • Finish clickable Figma Phase 2 iOS prototype (inline cards, seat map, passport OCR, iOS Live Activity) | Full WhatsApp chat $\rightarrow$ checkout link $\rightarrow$ real Duffel Sandbox PNR issued. | 
-| **Day 4: Autonomy & Dialect Tuning** | Activate proactive disruption recovery and Gulf Arabic fluency | • Tune Agent 1 for Gulf Arabic (`خليجي`) & mixed Arabic/English prompts  • Wire `/webhook/disruption` $\rightarrow$ Agent 3 $\rightarrow$ proactive Twilio WhatsApp alert + 1-tap rebook confirmation | Clicking "Simulate Delay" wakes Agent 3 without user input and sends a luggage-matched backup flight on WhatsApp. | 
+| **Day 4: Autonomy & Dialect Tuning** | Activate proactive disruption recovery and Gulf Arabic fluency | • Tune Agent 1 for Gulf Arabic (`خليجي`) & mixed Arabic/English prompts  • Wire `/webhook/disruption` $\rightarrow$ Agent 3 $\rightarrow$ proactive WhatsApp alert + rebooking in the chat | Clicking "Simulate Delay" wakes Agent 3 without user input and sends a luggage-matched backup flight on WhatsApp. | 
 | **Day 5: Hardening & Evals** | Stress-test edge cases and measure objective pass rates | • Build and run `evals/test_cases.json` (20 scenarios across EN, Gulf AR, True-Cost math, safety gate, and disruption recovery)  • Add auto-refresh for expired Duffel offers and log P50/P95 search latency (`< 1.5s` ack, `< 10s P95` results) | $\ge 90\%$ pass rate across all 20 test cases; zero unauthorized bookings. | 
-| **Day 6: Code Freeze & Video** | Lock codebase, finalize pitch deck, and record demo video | • Freeze backend code; verify Render server stays warm  • Update BRD/deck unit economics & add the 20-case Evaluation Scorecard slide  • Record & edit a tight **2.5–3 minute demo video** (live WhatsApp booking + Gulf AR + live disruption alert + Figma iOS vision) | Demo video and pitch deck exported and reviewed by all 3 members. | 
-| **Day 7: Final Verification & Submit** | Run final smoke test and submit ahead of deadline | • Run 1 final end-to-end smoke test on the live Render URL  • Upload demo video, pitch deck, BRD, and GitHub repo link **at least 6 hours early** | Submitted cleanly with zero last-minute failures. | 
+| **Day 6: Code Freeze & Video** | Lock codebase, finalize pitch deck, and record demo video | • Freeze backend code; verify the Vercel site is up  • Update BRD/deck unit economics & add the 20-case Evaluation Scorecard slide  • Record & edit a tight **2.5–3 minute demo video** (live WhatsApp booking + Gulf AR + live disruption alert + Figma iOS vision) | Demo video and pitch deck exported and reviewed by all 3 members. | 
+| **Day 7: Final Verification & Submit** | Run final smoke test and submit ahead of deadline | • Run 1 final end-to-end smoke test on the live Vercel URL  • Upload demo video, pitch deck, BRD, and GitHub repo link **at least 6 hours early** | Submitted cleanly with zero last-minute failures. | 
 
 ### Strict Week-1 Scope Cuts (Do Not Build)
 
-* **No Meta Business Verification:** Use Twilio WhatsApp Sandbox exclusively to avoid approval delays.
+* **No Meta Business Verification:** Use Meta's free WhatsApp test number (up to 5 registered phones) to avoid approval delays.
+
+* **No Group Bookings:** One adult per booking. Najm says so when a traveler asks for more people or a child.
+
+* **No Live Flight Monitoring:** Disruption events come from the simulator.
 
 * **No Voice Notes:** Text-only (English + Gulf Arabic) for Round 1.
 
@@ -32,7 +36,7 @@ To pass Round 1 filtering, our submission must prove **true agentic autonomy and
 
 * **No Login or Passport Upload Forms:** New travelers give their details in chat, and 2 traveler profiles are pre-seeded in Supabase for the demo.
 
-* **No Real Payment Processor:** Use the hosted 3DS-simulated confirmation page triggering Duffel Sandbox `POST /air/orders`.
+* **No Real Payment Processor:** Use the hosted test-payment page triggering Duffel Sandbox `POST /air/orders`.
 
 ## 2. Recommended Tech Stack (\$0 Sprint Cost)
 
@@ -70,13 +74,14 @@ flight-concierge-agent/
 ├── api/
 │   └── index.js                  # [M2] Vercel serverless entry point wrapping Express app
 ├── evals/
-│   └── test_cases.json           # [M2] 7 Booking & Safety Gate evaluation scenarios (BK-01..BK-07)
+│   └── test_cases.json           # [Shared] 20 scenarios: 7 search, 7 booking & safety, 6 disruption
 ├── public/
-│   ├── checkout.html             # [M2] Bilingual EN/AR 1-page "Confirm & Pay (3DS Sim)" UI
+│   ├── checkout.html             # [M2] Bilingual EN/AR 1-page "Confirm & Pay" UI (test payment)
 │   └── simulator.html            # [M3] 1-button "Simulate Airline Delay" trigger
 ├── supabase/
 │   ├── schema.sql                             # [M1] Core tables (profiles, sessions, checkout_sessions, orders)
 │   ├── agent2_session_history_migration.sql   # [M2] Multi-turn session_messages table (with RLS)
+│   ├── agent3_disruption_migration.sql        # [M3] Disruption events, rebookings & alerts
 │   └── rls_hardening_migration.sql            # [M2] Default-deny RLS & least-privilege service_role grants
 └── src/
     ├── types.ts                  # [Shared] Locked TypeScript interfaces (Day 1)
@@ -94,11 +99,12 @@ flight-concierge-agent/
     │   └── disruptionAgent.ts    # [M3] Agent 3: Proactive delay/cancellation recovery
     ├── tools/
     │   ├── searchTools.ts        # [M1] get_saved_profile, ask_trip_details, search_true_cost_flights
-    │   ├── bookingTools.ts       # [M2] get_offer_details, create_checkout_link, save_traveler_details, return_to_search
-    │   └── disruptionTools.ts    # [M3] get_order_details, search_backup_flights, send_whatsapp_alert
+    │   └── bookingTools.ts       # [M2] Offer details, checkout link, traveler details, bookings & cancellation
     ├── services/
     │   ├── trueCostRanker.ts          # [M1] Deterministic True-Cost calculator
     │   ├── chatMessages.ts            # [M1] Najm's fixed messages in English, neutral, Gulf & Egyptian Arabic
+    │   ├── travelerDetails.ts         # [M1/M2] Checks traveler details & lets travelers correct them
+    │   ├── checkoutRecovery.ts        # [M2] Finds out what happened to an interrupted payment
     │   ├── messageInbox.ts            # [M2] One reply for quick messages; ignores resent ones
     │   ├── sessionHistory.ts          # [M2] Supabase session_messages persistence + in-memory fallback
     │   ├── disruptionChat.ts          # [M3] Rebooking in the chat: review, confirm, refund
@@ -109,7 +115,7 @@ flight-concierge-agent/
     │   ├── checkoutRoutes.ts     # [M2] GET /checkout/:token, GET /api/checkout/:token & POST /api/confirm-booking
     │   └── disruptionRoutes.ts   # [M3] POST /webhook/disruption
     └── scripts/
-        ├── testBookingSuite.ts   # [M2] 6-part Booking, Safety Wall, Meta/Twilio & HTTP integration suite
+        ├── testBookingSuite.ts   # [M2] 7-part Booking, Safety Wall, Meta/Twilio & HTTP integration suite
         └── runBookingEvals.ts    # [M2] Deterministic + live Gemini evaluation scorecard runner
 
 ```
@@ -122,7 +128,7 @@ flight-concierge-agent/
  [User on WhatsApp]  ("ابي رحلة لدبي بكرة الصبح مع شنطة")
          │
          ▼
- [Twilio Webhook] ──► [Supabase: Load Session & Saved Traveler Profile]
+ [WhatsApp Webhook] ──► [Supabase: Load Session & Saved Traveler Profile]
          │
          ▼
  ┌───────────────────────────────────────────────────────────────┐
@@ -132,7 +138,7 @@ flight-concierge-agent/
  │  • Tool: search_true_cost_flights() ────► [Duffel API]        │
  │           └─► Code computes: Base + Bag + Layover Penalty     │
  └──────────────────────────────┬────────────────────────────────┘
-                                │ Sends Top 3 True-Cost Options
+                                │ Sends Top 2 True-Cost Options
                                 │ User replies: "Option 1"
                                 ▼ (Handoff with offer_id)
  ┌───────────────────────────────────────────────────────────────┐
@@ -147,12 +153,12 @@ flight-concierge-agent/
   HARD SAFETY WALL (AI CANNOT CROSS — NO BOOKING TOOL FOR LLM)
 ════════════════════════════════╪═════════════════════════════════
                                 │ User opens link & clicks
-                                ▼ "Confirm & Pay (3DS Sim)"
+                                ▼ "Confirm & Pay"
  ┌───────────────────────────────────────────────────────────────┐
  │  DETERMINISTIC BACKEND (POST /api/confirm-booking)            │
  │  • Calls Duffel POST /air/orders (issues real Sandbox PNR)    │
  │  • Saves PNR to [Supabase Orders]                             │
- │  • Sends PNR + Phase 2 Hotel/eSIM upsell to [Twilio WhatsApp] │
+ │  • Sends the booking and a short add-ons preview on WhatsApp  │
  └───────────────────────────────────────────────────────────────┘
 
 ```
@@ -166,17 +172,18 @@ flight-concierge-agent/
  ┌───────────────────────────────────────────────────────────────┐
  │  AGENT 3: AUTONOMOUS DISRUPTION RECOVERY AGENT                │
  │  • Wakes up WITHOUT the user messaging first                  │
- │  • Tool: get_order_details() ───────────► [Supabase Orders]   │
- │  • Tool: search_backup_flights() ───────► [Duffel API]        │
- │           └─► Finds earliest same-day flight w/ same baggage  │
- │  • Tool: send_whatsapp_alert() ─────────► [Twilio API]        │
+ │  • Loads the booking ───────────────────► [Supabase Orders]   │
+ │  • Searches other flights ──────────────► [Duffel API]        │
+ │           └─► Picks the best 2: fast, good value or easy    │
+ │  • Sends the alert ─────────────────────► [WhatsApp]          │
  └──────────────────────────────┬────────────────────────────────┘
                                 │ Proactive alert hits WhatsApp:
-                                │ "Your flight is delayed 4h. I held a
-                                │  14:30 backup with your 23kg bag.
-                                │  Tap here to confirm switch."
+                                │ the other flights, with the exact
+                                │ price difference for each one.
                                 ▼
- [User clicks Confirm Link] ──► [Backend updates order in Duffel]
+ [User picks one and confirms in the chat] ──► [Backend books the new
+                                flight in Duffel, and cancels the old one
+                                if that gives a refund]
 
 ```
 
@@ -188,9 +195,9 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 
 | Member | Agent Owned | Code & Integrations Owned | Evals, Product & Pitch Share | 
 | ----- | ----- | ----- | ----- | 
-| **Ahmed**  *(Search & Data Lead)* | **Agent 1 (`searchAgent.ts`)**  EN & Gulf Arabic slot-filling and scannable Top-3 results | • `config/duffel.ts` & `config/supabase.ts`  • `services/trueCostRanker.ts`  • `tools/searchTools.ts` (`get_saved_profile`, `search_true_cost_flights`) | • 7 eval cases (Gulf Arabic slang & True-Cost math)  • Verifies technical architecture slides | 
-| **Shahd**  *(Booking & Safety Lead)* | **Agent 2 (`bookingAgent.ts`)**  Handoff from Agent 1, fare rule summary, missing traveler details & checkout link delivery. Asks in chat only for the details that are missing (full name, date of birth, email, and passport if the flight needs it) in one message, works out the title from the name, saves them, and asks the traveler to confirm them before checkout | • `routes/whatsappWebhook.ts`, `config/metaWhatsapp.ts`, `config/twilio.ts` & `config/whatsapp.ts`  • `tools/bookingTools.ts` (`get_offer_details`, `create_checkout_link`, `save_traveler_details`, `return_to_search`)  • `services/sessionHistory.ts` & `services/conversationOrchestrator.ts`  • `public/checkout.html`, `routes/checkoutRoutes.ts`, `server.ts`, `api/index.js`, `vercel.json`  • `supabase/agent2_session_history_migration.sql` & `supabase/rls_hardening_migration.sql` | • 7 eval cases (`BK-01`–`BK-07`: expired offers, missing info, EN/AR safety-wall bypass — **7/7 = 100% live Gemini pass**)  • `6/6` booking & HTTP integration test suites passing  • Records live WhatsApp booking demo clip | 
-| **David**  *(Autonomy & Product Lead)* | **Agent 3 (`disruptionAgent.ts`)**  Event-driven delay evaluation & proactive bilingual alerts | • `public/simulator.html` & `routes/disruptionRoutes.ts`  • `tools/disruptionTools.ts` (`get_order_details`, `search_backup_flights`, `send_whatsapp_alert`)  • Rebook confirmation handler | • 6 eval cases (disruption & recovery flows)  • Fixes BRD unit economics, builds Figma Phase 2 iOS screens & edits 2.5-min demo video | 
+| **Ahmed**  *(Search & Data Lead)* | **Agent 1 (`searchAgent.ts`)**  EN & Gulf Arabic slot-filling and scannable Top-2 results | • `config/duffel.ts` & `config/supabase.ts`  • `services/trueCostRanker.ts`  • `tools/searchTools.ts` (`get_saved_profile`, `search_true_cost_flights`) | • 7 eval cases (Gulf Arabic slang & True-Cost math)  • Verifies technical architecture slides | 
+| **Shahd**  *(Booking & Safety Lead)* | **Agent 2 (`bookingAgent.ts`)**  Handoff from Agent 1, fare rule summary, missing traveler details & checkout link delivery. Asks in chat only for the details that are missing (full name, date of birth, email, and passport if the flight needs it) in one message, works out the title from the name, saves them, and asks the traveler to confirm them before checkout | • `routes/whatsappWebhook.ts`, `config/metaWhatsapp.ts`, `config/twilio.ts` & `config/whatsapp.ts`  • `tools/bookingTools.ts` (`get_offer_details`, `create_checkout_link`, `save_traveler_details`, `return_to_search`)  • `services/sessionHistory.ts` & `services/conversationOrchestrator.ts`  • `public/checkout.html`, `routes/checkoutRoutes.ts`, `server.ts`, `api/index.js`, `vercel.json`  • `supabase/agent2_session_history_migration.sql` & `supabase/rls_hardening_migration.sql` | • 7 eval cases (`BK-01`–`BK-07`: expired offers, missing info, EN/AR safety-wall bypass — **7/7 = 100% live Gemini pass**)  • `7/7` booking & HTTP integration test suites passing  • Records live WhatsApp booking demo clip | 
+| **David**  *(Autonomy & Product Lead)* | **Agent 3 (`disruptionAgent.ts`)**  Event-driven delay evaluation & proactive bilingual alerts | • `public/simulator.html` & `routes/disruptionRoutes.ts`  • `services/disruptionChat.ts` & `services/pendingDisruption.ts`  • Rebook confirmation handler | • 6 eval cases (disruption & recovery flows)  • Fixes BRD unit economics, builds Figma Phase 2 iOS screens & edits 2.5-min demo video | 
 
 ### Day-by-Day Checklist per Member
 
@@ -208,7 +215,7 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 
 * **Day 6:** Fix any search/ranking bugs from testing; freeze code and verify technical architecture slides.
 
-* **Day 7:** Run final smoke test on live Render server before submission.
+* **Day 7:** Run final smoke test on the live Vercel site before submission.
 
 #### Shahd — Booking & Safety Lead
 
@@ -234,7 +241,7 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 
 * **Day 3:** Finish the clickable Figma Phase 2 iOS prototype (generative flight cards, interactive seat map, passport OCR, and iOS Live Activity disruption alert).
 
-* **Day 4:** Wire `POST /webhook/disruption` $\rightarrow$ Agent 3 $\rightarrow$ `search_backup_flights` $\rightarrow$ proactive Twilio WhatsApp alert + 1-tap rebook confirmation.
+* **Day 4:** Wire `POST /webhook/disruption` $\rightarrow$ Agent 3 $\rightarrow$ search for other flights $\rightarrow$ proactive WhatsApp alert + rebooking in the chat.
 
 * **Day 5:** Write and run 6 evaluation test cases for delay/cancellation recovery; compile all 20 results into an Evaluation Scorecard slide and draft the pitch deck.
 

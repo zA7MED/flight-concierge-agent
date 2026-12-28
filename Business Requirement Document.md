@@ -41,15 +41,27 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
   * **Phase 2 — Flagship Native iOS App (SwiftUI / TestFlight):** Replaces WhatsApp as the primary booking interface once qualified for the accelerator. Delivers a generative UI chat stream rendering inline True-Cost flight cards, interactive seat maps, on-device camera OCR for passport scanning, Apple Pay / 3DS checkout, and **iOS Live Activities** for real-time disruption alerts. *(WhatsApp may optionally be retained only as a lightweight alert bridge that deep-links directly into the iOS app.)*
 * **AI & Conversational Orchestration:** LLM with structured tool-calling (OpenAI Agents SDK / LangGraph) handling bilingual (English/Arabic, including Gulf dialects) slot-filling, regional preference filtering, and autonomous tool execution.
 * **Flight Inventory & Ticketing Engine:** **Duffel API** (Sandbox Mode for championship/accelerator; Live Mode post-incorporation) connecting to 500+ global airlines via NDC and GDS rails.
-* **User Identity & Vault:** Encrypted Supabase/PostgreSQL database storing passenger profiles (passport number, expiry, DOB, frequent flyer numbers) with full user-initiated data deletion.
-* **Payment & Settlement Layer:** **Duffel Direct Card Pass-Through** (`type: "card"` with 3D Secure sessions) so airlines absorb core card acquiring fees, paired with Stripe for VIP subscription billing.
+* **User Identity & Vault:** Encrypted Supabase/PostgreSQL database storing passenger profiles (passport number, expiry, DOB, frequent flyer numbers) with data deletion on request.
+* **Payment & Settlement Layer:** **Duffel Direct Card Pass-Through** (`type: "card"` with 3D Secure sessions) so airlines absorb core card acquiring fees, paired with Stripe for VIP subscription billing. *(Phase 2. Round 1 uses Duffel's test balance, so no card is charged.)*
 
-#### 3.2 System Architecture Pipeline
-1. **Stage 1 (Intent & Vault):** User sends a bilingual text or voice prompt $\rightarrow$ LLM extracts IATA codes, dates, and preferences, auto-filling saved traveler data from the encrypted vault (or scanning a passport via iOS OCR in Phase 2).
-2. **Stage 2 (Search & True-Cost Ranking):** Agent calls Duffel `POST /air/offer_requests` $\rightarrow$ Custom Python ranking engine filters expired fares, bakes checked bag fees and layover penalties into the True Cost, applies regional filters (e.g., prayer-friendly layovers, visa hints), and presents the top 3 matches (structured messages in Phase 1; inline SwiftUI cards in Phase 2).
+#### 3.2 What Works in Round 1
+
+| Works today | Comes later |
+| --- | --- |
+| Chat in English, Gulf, Egyptian and neutral Arabic | Voice messages, more languages |
+| Search with full prices (bags and service fee included), one-way or round trip | Seats, prayer-friendly layovers, visa hints |
+| Booking for one adult per chat | Children and group bookings |
+| Payment page with a test payment and a real Duffel Sandbox booking number | Real card payments |
+| Showing, changing and cancelling a booking in the chat | |
+| Finding and booking another flight after a delay or cancellation, started by the simulator | Live monitoring of airline changes |
+| | Hotels, eSIMs, VIP membership and the iOS app |
+
+#### 3.3 System Architecture Pipeline
+1. **Stage 1 (Intent & Vault):** User sends a bilingual text prompt (voice in Phase 2) $\rightarrow$ LLM extracts IATA codes, dates, and preferences, auto-filling saved traveler data from the encrypted vault (or scanning a passport via iOS OCR in Phase 2).
+2. **Stage 2 (Search & True-Cost Ranking):** Agent calls Duffel `POST /air/offer_requests` $\rightarrow$ Custom TypeScript ranking engine filters expired fares, bakes checked bag fees and layover penalties into the True Cost, and presents the top 2 matches (structured messages in Phase 1; inline SwiftUI cards in Phase 2). Regional filters (e.g., prayer-friendly layovers, visa hints) come in Phase 2.
 3. **Stage 3 (Explicit Confirmation & 3DS Gate):** Agent displays the all-in price and airline cancellation/change rules $\rightarrow$ User explicitly confirms via secure 3DS payment link (Phase 1) or biometric Apple Pay modal (Phase 2). No payment executes without explicit approval.
 4. **Stage 4 (Order & Ticketing):** Agent calls Duffel `POST /air/orders` $\rightarrow$ Official airline PNR and e-ticket are generated instantly.
-5. **Stage 5 (Autonomous Disruption Recovery & Cross-Sell):** Event-driven Duffel webhooks monitor issued orders for schedule changes or delays, triggering an alert (WhatsApp in Phase 1; iOS Live Activity in Phase 2) with a pre-staged backup flight via Duffel's order change/cancellation endpoints. Post-booking, the agent offers curated hotel (Duffel Stays / LiteAPI) and roaming eSIM (Airalo) cross-sells.
+5. **Stage 5 (Autonomous Disruption Recovery & Cross-Sell):** A disruption event for an issued order (sent by our simulator in Round 1; by live Duffel webhooks from Phase 2) triggers an alert (WhatsApp in Phase 1; iOS Live Activity in Phase 2) with a pre-staged backup flight via Duffel's order change/cancellation endpoints. Post-booking, the agent previews hotel (Duffel Stays / LiteAPI) and roaming eSIM (Airalo) add-ons, which can be bought from Phase 2.
 
 ---
 
@@ -69,10 +81,10 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 * **FR-3.2:** The system must support self-service cancellations and itinerary changes using Duffel's order cancellation and change endpoints, surfacing airline fare rules before purchase.
 * **FR-3.3:** The system must bundle standard retail ancillary margins on bags/seats and dynamic percentage markups on premium cabins transparently into the upfront quoted price.
 #### 4.4 Proactive Disruption Recovery (Agent 3)
-* **FR-4.1 (Disruption Monitoring & Thresholds):** The agent must monitor active bookings in real time. Minor delays (**< 120 minutes**) trigger silent monitoring and Supabase status logging only (no Duffel search calls or passenger alerts). Major disruptions (**≥ 120 minutes delay**, **cancellation**, or **missed connection**) immediately trigger the automated recovery pipeline.
-* **FR-4.2 (True-Cost Recovery Scoring & Top-3 Ranking):** Replacement options fetched from Duffel must be scored using a passenger-impact True-Cost model before Gemini AI generates personalized reasoning and alerts:
+* **FR-4.1 (Disruption Monitoring & Thresholds):** The agent must react to every disruption event it receives for an active booking. In Round 1 these events come from the simulator; live airline monitoring starts in Phase 2. Minor delays (**< 120 minutes**) trigger silent monitoring and Supabase status logging only (no Duffel search calls or passenger alerts). Major disruptions (**≥ 120 minutes delay**, **cancellation**, or **missed connection**) immediately trigger the automated recovery pipeline.
+* **FR-4.2 (True-Cost Recovery Scoring & Top-2 Ranking):** Replacement options fetched from Duffel must be scored using a passenger-impact True-Cost model before Gemini AI generates personalized reasoning and alerts:
   $$\text{True-Cost} = \Delta \text{Fare} + (\text{Arrival Delay Hours} \times \$50) + (\text{Extra Stops} \times \$75) + \text{Cabin Downgrade Penalty} + (\text{Missing Checked Bags} \times \$35 \text{ per traveler})$$
-  The agent must present the top 3 categorized alternatives: **Fastest Arrival**, **Best Value (Lowest True-Cost)**, and **Most Convenient** (direct / matching airline & cabin).
+  The agent must present the top 2 alternatives, each labeled **Fastest Arrival**, **Best Value (Lowest True-Cost)** or **Most Convenient** (direct / matching airline & cabin).
 * **FR-4.3 (1-Tap Rebooking & Group Integrity):** Upon explicit passenger confirmation, the agent must execute rebooking via Duffel, issue a new PNR, log the full audit trail in Supabase, and enforce exact passenger count matching from the original PNR so groups/families are never split.
 * **FR-4.4 (Edge Cases & Graceful Fallbacks):**
   * **Zero Alternatives:** If no valid flights exist within 24 hours, provide refund/voucher guidance and flag the booking for human escalation.
@@ -84,7 +96,7 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 
 #### 5.1 Security, Privacy & PCI-DSS
 * **NFR-1.1 (Zero Card Exposure):** Raw credit card numbers are never passed through LLM contexts or stored on our servers; payment tokenization and 3DS are handled directly by Duffel/Apple Pay.
-* **NFR-1.2 (PII Vault & Deletion):** Passport numbers and traveler PII are encrypted at rest in Supabase, with one-tap user deletion on request.
+* **NFR-1.2 (PII Vault & Deletion):** Passport numbers and traveler PII are encrypted at rest in Supabase, and deleted on request (one-tap deletion in Phase 2).
 
 #### 5.2 AI Safety & Reliability
 * **NFR-2.1 (Mandatory Confirmation Gate):** The agent is strictly prohibited from calling `POST /air/orders` without an explicit user confirmation of the final summary, fare rules, and all-in price.
@@ -107,7 +119,7 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 ### 7. Implementation Roadmap (Championship-Aligned)
 
 * **Phase 1: Round 1 Competition Prototype — WhatsApp Sandbox MVP (Initial Submission):**
-  * Build the WhatsApp bot interface connected to the LLM tool-calling engine, encrypted Supabase vault, Python True-Cost ranker, and **Duffel Sandbox Mode** (live API parity for search, bags, seats, PNR issuance, and simulated schedule-change webhooks).
+  * Build the WhatsApp bot interface connected to the LLM tool-calling engine, encrypted Supabase vault, TypeScript True-Cost ranker, and **Duffel Sandbox Mode** (live API parity for search, bags, seats, PNR issuance, and simulated schedule-change webhooks).
   * Trigger a clean simulated 3DS payment confirmation link before order creation.
   * Pair the live WhatsApp demo with high-fidelity Figma UI mockups of the Phase 2 iOS app inside the pitch deck.
 * **Phase 2: Tech Accelerator & Closed Beta — Native iOS Graduation (Jan–May 2027):**

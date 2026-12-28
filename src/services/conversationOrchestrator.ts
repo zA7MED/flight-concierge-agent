@@ -82,6 +82,10 @@ const EXPLICIT_NEW_SEARCH_PATTERN =
 const POST_BOOKING_MANAGEMENT_PATTERN =
   /\b(my bookings?|my tickets?|my flights?|my orders?|my pnr|show (my )?(booking|ticket|flight|order|pnr)|cancel (my )?(booking|ticket|flight|order)|change (my )?(flight|date|booking|ticket)|reschedule)\b|(حجزي|حجوزاتي|تذكرتي|تذاكري|رحلتي|رحلاتي|رقم الحجز|اعرض الحجز|شوف حجزي|الغاء الحجز|إلغاء الحجز|الغي الحجز|ألغي الحجز|الغي حجزي|ألغي حجزي|الغي التذكرة|ألغي التذكرة|تعديل الحجز|تغيير موعد|تغيير تاريخ|اغير موعد|أغير موعد|اغير رحلتي|أغير رحلتي)/i;
 
+// Only Agent 2 can correct saved traveler details
+const TRAVELER_DETAILS_PATTERN =
+  /\bmy (saved )?((full|first|last|family) )?(name|e-?mail|birth ?da(y|te)|date of birth|passport|nationality|details)\b|اسمي|ايميلي|إيميلي|بريدي|تاريخ ميلادي|جوازي|جنسيتي|بياناتي/i;
+
 const BOOKING_SELECTION_PATTERN =
   /^(\s*[12]\s*|[١٢]\s*)$|\b(option|opt|choice|pick|select|book|confirm|checkout|payment|pay|link|pnr|refund|refundable|cancel|cancellation|change fee|fare rules?|proceed|take (it|option|number|the first|the second)|first one|second one|off_[a-z0-9]+)\b|(الخيار|خيار|الأول|الاول|الأولى|الاولى|الثاني|الثانى|الثانية|التانية|احجز|تأكيد|تاكيد|رابط|الدفع|شروط|استرجاع|إلغاء|الغاء|تغيير|رسوم التغيير|ابغى 1|أبغى 1|ابغى 2|أبغى 2|ابي 1|ابي 2|عايز 1|عايز 2|اختار)/i;
 
@@ -104,6 +108,10 @@ export function decideTargetAgent(
   // Explicit request for a fresh search or route change always routes back to Agent 1
   if (EXPLICIT_NEW_SEARCH_PATTERN.test(text)) {
     return "search_agent";
+  }
+
+  if (session.savedProfile && TRAVELER_DETAILS_PATTERN.test(text)) {
+    return "booking_agent";
   }
 
   // Direct offer ID or flight number reference from current options routes to Agent 2
