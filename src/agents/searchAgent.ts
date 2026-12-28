@@ -139,6 +139,12 @@ export function formatReplyLanguage(
 const LANGUAGE_NEUTRAL_REPLY =
   /^\s*(?:(?:option|number|no\.?|#)?\s*\d+|ok|okay|yes|no|[A-Z]{3})\s*[.!]*\s*$/i;
 
+// An Arabic speaker also writes names, emails, dates and airlines in English letters, so only
+// words from an English sentence switch the language. Words that are also names, such as
+// "May" or "Will", are left out.
+const ENGLISH_SENTENCE_WORD =
+  /\b(?:i|i'm|my|me|we|you|your|it|the|is|are|was|to|from|for|with|without|and|or|not|this|that|on|at|in|hi|hello|hey|thanks|thank|please|want|need|would|could|should|have|find|show|give|send|search|looking|flights?|fly|travel|trip|tickets?|return|one way|direct|cheap(?:er|est)?|bags?|luggage|book|booking|pay|payment|link|change|cancel|confirm|refund|correct|wrong|right|sure|today|tomorrow|morning|afternoon|evening|night|how|what|when|where|which|why|who|any|another|other|more|first|second|help|start|stop|reset|english)\b/i;
+
 export function detectMessageLanguage(
   message: string,
   fallback: SupportedLanguage
@@ -149,10 +155,10 @@ export function detectMessageLanguage(
   if (/[\u0600-\u06FF]/.test(message)) {
     return "ar";
   }
-  if (/[A-Za-z]/.test(message)) {
-    return "en";
-  }
-  return fallback;
+  // Emails can contain English words, e.g. book.me@example.com
+  return ENGLISH_SENTENCE_WORD.test(message.replace(/\S+@\S+/g, " ").replaceAll("’", "'"))
+    ? "en"
+    : fallback;
 }
 
 function isTransientModelError(err: unknown): boolean {

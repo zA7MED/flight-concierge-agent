@@ -28,7 +28,9 @@ export function normalizeArabic(text: string): string {
 }
 
 export function detectDialect(message: string): ArabicDialect | null {
-  const words = normalizeArabic(message).split(/[^\u0621-\u064A]+/);
+  const words = normalizeArabic(message).split(/[^\u0621-\u064A]+/).filter(Boolean);
+  // At the start, "ايه" can be the Gulf "yes" as well as the Egyptian "what"
+  if (words[0] === "ايه") words.shift();
   const gulf = words.filter((w) => DIALECT_WORDS.gulf.has(w)).length;
   const egyptian = words.filter((w) => DIALECT_WORDS.egyptian.has(w)).length;
   if (gulf === egyptian) return null;

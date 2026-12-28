@@ -28,6 +28,11 @@ assert.equal(resolveArabicDialect([neutral], withNationality("AE")), "gulf");
 
 assert.equal(resolveArabicDialect(["ابا اروح الكويت باجر مع جنطة"], null), "gulf");
 
+// "ايه" is "yes" in the Gulf and "what" in Egypt
+assert.equal(resolveArabicDialect(["ايه صح", gulf], null), "gulf");
+assert.equal(resolveArabicDialect(["إيه", egyptian], null), "egyptian");
+assert.equal(resolveArabicDialect(["السعر ده ايه", neutral], null), "egyptian");
+
 // Short replies keep the conversation's language; real sentences set it
 for (const reply of ["1", "Option 1", "option 2.", "ok", "DXB", "١"]) {
   assert.equal(detectMessageLanguage(reply, "ar"), "ar", reply);
@@ -35,5 +40,29 @@ for (const reply of ["1", "Option 1", "option 2.", "ok", "DXB", "١"]) {
 assert.equal(detectMessageLanguage("Option 1", "en"), "en");
 assert.equal(detectMessageLanguage("Find me a flight to London", "ar"), "en");
 assert.equal(detectMessageLanguage("ابي flight من Dubai الى London", "en"), "ar");
+
+// Details in English letters, which Najm asks for, keep an Arabic chat in Arabic
+for (const details of [
+  "Mr Omar Khaled, 5 March 1992, omar@example.com",
+  "Omar Khaled",
+  "Name: Sara May Ali\nDate of birth: 05/03/1992\nEmail: book.flight.to@example.com",
+  "omar@example.com",
+  "Emirates",
+  "A1234567",
+]) {
+  assert.equal(detectMessageLanguage(details, "ar"), "ar", details);
+  assert.equal(detectMessageLanguage(details, "en"), "en", details);
+}
+for (const sentence of [
+  "My name is Omar Khaled",
+  "yes please",
+  "Dubai to London tomorrow",
+  "I’m Omar",
+  "cancel",
+  "Is that correct?",
+  "english please",
+]) {
+  assert.equal(detectMessageLanguage(sentence, "ar"), "en", sentence);
+}
 
 console.log("All dialect and Dubai date tests passed.");
