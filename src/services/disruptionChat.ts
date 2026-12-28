@@ -210,14 +210,14 @@ function formatSuccess(
   const ar = lang === "ar";
   const lines = ar
     ? [
-        "✅ تم تأكيد حجزك البديل:",
+        "تم تأكيد حجزك البديل:",
         `• رقم الحجز الجديد (PNR): *${result.newPnr}*`,
         `• الرحلة: ${result.airline} (${result.flightNumber})`,
         `• عدد المسافرين: ${result.passengerCount}`,
         `• الإجمالي المدفوع: ${result.totalPaid} ${result.currency}`,
       ]
     : [
-        "✅ Your replacement flight is booked:",
+        "Your replacement flight is booked:",
         `• New booking number (PNR): *${result.newPnr}*`,
         `• Flight: ${result.airline} (${result.flightNumber})`,
         `• Travelers: ${result.passengerCount}`,
