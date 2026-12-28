@@ -17,6 +17,7 @@
     "eval:search": "tsx src/scripts/runSearchEvals.ts",
     "test:reply": "tsx src/scripts/testReplyCheck.ts",
     "test:chat": "tsx src/scripts/testChatMessages.ts",
+    "test:webchat": "tsx src/scripts/testWebChat.ts",
     "test:language": "tsx src/scripts/testLanguageAndDates.ts",
     "test:search": "tsx src/scripts/testSearchAgent.ts",
     "test:safety": "tsx src/scripts/testBookingSafety.ts",

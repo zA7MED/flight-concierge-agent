@@ -2,6 +2,7 @@
 import type { Request } from "express";
 import twilio from "twilio";
 import { isPublicDeployment } from "./environment.js";
+import { isWebChatId } from "./webChat.js";
 
 const DEFAULT_SANDBOX_FROM = "whatsapp:+14155238886";
 
@@ -12,7 +13,7 @@ let twilioClientInstance: twilio.Twilio | null = null;
  */
 export function normalizeWhatsAppNumber(phoneNumber: string): string {
   const trimmed = phoneNumber.trim();
-  if (!trimmed) {
+  if (!trimmed || isWebChatId(trimmed)) {
     return trimmed;
   }
   if (/^whatsapp:/i.test(trimmed)) {
@@ -27,7 +28,8 @@ export function normalizeWhatsAppNumber(phoneNumber: string): string {
  */
 export function toE164PhoneNumber(phoneNumber: string): string {
   const cleaned = phoneNumber.trim().replace(/^whatsapp:/i, "").replace(/\s+/g, "");
-  if (!cleaned) {
+  // The web chat has no phone number and only makes test bookings
+  if (!cleaned || isWebChatId(cleaned)) {
     return "+971500000000";
   }
   return cleaned.startsWith("+") ? cleaned : `+${cleaned}`;

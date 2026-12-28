@@ -9,6 +9,7 @@ import {
   trySendWhatsAppMessage,
   type SendWhatsAppResult,
 } from "./twilio.js";
+import { isWebChatId } from "./webChat.js";
 
 export type ActiveWhatsAppProvider = "meta" | "twilio" | "none";
 
@@ -41,6 +42,12 @@ export async function sendWhatsAppNotification(
   to: string,
   body: string
 ): Promise<SendWhatsAppResult> {
+  // The web chat page shows saved messages, so the caller only has to save this one.
+  // Sending it would turn the digits of the chat ID into a stranger's phone number.
+  if (isWebChatId(to)) {
+    return { sent: true, to };
+  }
+
   const provider = getActiveWhatsAppProvider();
   if (provider === "meta") {
     return trySendMetaWhatsAppMessage(to, body);

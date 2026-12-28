@@ -346,6 +346,11 @@
       transition: filter 0.15s ease, transform 0.08s ease;
     }
 
+    .back-to-chat {
+      margin-top: 16px;
+      text-decoration: none;
+    }
+
     .btn-primary:hover:not(:disabled) {
       filter: brightness(1.12);
     }
@@ -480,8 +485,9 @@
       <h2 id="errorTitle">Link not available</h2>
       <p id="errorMessage" style="color: var(--text-muted); margin-top: 8px; font-size: 14px;"></p>
       <p style="margin-top: 14px; font-size: 13px; color: var(--primary); font-weight: 600;" data-i18n="returnWhatsapp">
-        Go back to WhatsApp to continue.
+        Go back to the chat to continue.
       </p>
+      <a class="btn-primary back-to-chat hidden" href="/chat" data-i18n="backToChat">Back to the chat</a>
     </div>
 
     <!-- Active Pending Checkout -->
@@ -654,12 +660,14 @@
       </div>
 
       <div id="whatsappStatusPill" class="pill pill-emerald" style="margin-bottom: 10px;">
-        Sent to your WhatsApp
+        Sent to your chat
       </div>
 
       <div id="upsellBox" class="upsell-card hidden">
         <div id="upsellText" class="upsell-text"></div>
       </div>
+
+      <a class="btn-primary back-to-chat hidden" href="/chat" data-i18n="backToChat">Back to the chat</a>
     </div>
   </div>
 
@@ -671,7 +679,8 @@
         safetyBanner: "🔒 Nothing is booked until you tap Confirm & Pay.",
         loadingTitle: "Loading your flight...",
         loadingSub: "This takes a few seconds.",
-        returnWhatsapp: "Go back to WhatsApp to continue.",
+        returnWhatsapp: "Go back to the chat to continue.",
+        backToChat: "Back to the chat",
         itineraryTitle: "Your flight",
         outboundTitle: "Outbound flight",
         returnTitle: "Return flight",
@@ -697,7 +706,7 @@
         confirmedTitle: "Your flight is booked",
         confirmedSub: "Keep your booking number. You need it to check in.",
         pnrLabel: "Booking number (PNR)",
-        pnrInChat: "See WhatsApp",
+        pnrInChat: "See your chat",
         direct: "Direct",
         stops: (n) => `${n} stop${n > 1 ? "s" : ""}`,
         refundable: "Refundable",
@@ -710,15 +719,15 @@
         changeNone: "This ticket can't be changed.",
         expiredTitle: "Link expired",
         notBookedTitle: "Nothing was booked",
-        expiredMsg: "This link has expired and nothing was booked. Message me on WhatsApp for the latest prices.",
+        expiredMsg: "This link has expired and nothing was booked. Message me in the chat for the latest prices.",
         processingTitle: "Still processing",
         badLinkTitle: "Link not found",
-        badLinkMsg: "This link is not correct. Open the link from your WhatsApp chat.",
+        badLinkMsg: "This link is not correct. Open the link from your chat.",
         loadErrorTitle: "Something went wrong",
         loadErrorMsg: "The page could not load. Try again in a moment.",
-        payErrorMsg: "The connection was lost. Before paying again, ask me on WhatsApp to show your booking.",
-        whatsappSent: "Sent to your WhatsApp",
-        whatsappNotSent: "Could not send it on WhatsApp. Save your booking number.",
+        payErrorMsg: "The connection was lost. Before paying again, ask me in the chat to show your booking.",
+        whatsappSent: "Sent to your chat",
+        whatsappNotSent: "Could not send it to your chat. Save your booking number.",
         bagsSummary: (included, extra) =>
           extra > 0 ? `${included} included + ${extra} extra` : included > 0 ? `${included} included` : "None",
       },
@@ -728,7 +737,8 @@
         safetyBanner: "🔒 لا يتم الحجز إلا بعد الضغط على تأكيد والدفع.",
         loadingTitle: "جاري تحميل رحلتك...",
         loadingSub: "يستغرق هذا بضع ثوانٍ.",
-        returnWhatsapp: "ارجع إلى واتساب للمتابعة.",
+        returnWhatsapp: "ارجع إلى المحادثة للمتابعة.",
+        backToChat: "العودة إلى المحادثة",
         itineraryTitle: "رحلتك",
         outboundTitle: "رحلة الذهاب",
         returnTitle: "رحلة العودة",
@@ -754,7 +764,7 @@
         confirmedTitle: "تم حجز رحلتك",
         confirmedSub: "احتفظ برقم الحجز، ستحتاجه عند تسجيل الوصول.",
         pnrLabel: "رقم الحجز (PNR)",
-        pnrInChat: "راجع واتساب",
+        pnrInChat: "راجع المحادثة",
         direct: "مباشرة",
         stops: (n) => `عدد التوقفات: ${n}`,
         refundable: "قابلة للاسترداد",
@@ -767,15 +777,15 @@
         changeNone: "لا يمكن تغيير هذه التذكرة.",
         expiredTitle: "انتهت صلاحية الرابط",
         notBookedTitle: "لم يتم حجز أي شيء",
-        expiredMsg: "انتهت صلاحية هذا الرابط ولم يتم حجز أي شيء. راسلني على واتساب للحصول على أحدث الأسعار.",
+        expiredMsg: "انتهت صلاحية هذا الرابط ولم يتم حجز أي شيء. راسلني في المحادثة للحصول على أحدث الأسعار.",
         processingTitle: "الحجز قيد المعالجة",
         badLinkTitle: "الرابط غير موجود",
-        badLinkMsg: "هذا الرابط غير صحيح. افتح الرابط من محادثة واتساب.",
+        badLinkMsg: "هذا الرابط غير صحيح. افتح الرابط من المحادثة.",
         loadErrorTitle: "حدث خطأ",
         loadErrorMsg: "تعذر تحميل الصفحة. حاول مرة أخرى بعد قليل.",
-        payErrorMsg: "انقطع الاتصال. قبل أن تدفع مرة أخرى، اطلب مني على واتساب عرض حجزك.",
-        whatsappSent: "تم الإرسال إلى واتساب",
-        whatsappNotSent: "تعذر الإرسال على واتساب. احفظ رقم الحجز.",
+        payErrorMsg: "انقطع الاتصال. قبل أن تدفع مرة أخرى، اطلب مني في المحادثة عرض حجزك.",
+        whatsappSent: "تم الإرسال إلى محادثتك",
+        whatsappNotSent: "تعذر الإرسال إلى محادثتك. احفظ رقم الحجز.",
         bagsSummary: (included, extra) =>
           extra > 0 ? `${included} مشمولة + ${extra} إضافية` : included > 0 ? `${included} مشمولة` : "لا يوجد",
       },
@@ -1109,6 +1119,11 @@
         updateConfirmButtonState();
       }
     });
+
+    // Opened from the web chat page, so offer the way back
+    if (window.location.hash === "#chat") {
+      document.querySelectorAll(".back-to-chat").forEach((el) => el.classList.remove("hidden"));
+    }
 
     applyTranslations();
     loadCheckout();

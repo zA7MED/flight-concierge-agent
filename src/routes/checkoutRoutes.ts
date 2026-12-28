@@ -24,6 +24,7 @@ import {
   toE164PhoneNumber,
   type SendWhatsAppResult,
 } from "../config/twilio.js";
+import { isWebChatId } from "../config/webChat.js";
 import { sendWhatsAppNotification } from "../config/whatsapp.js";
 import {
   buildBookedOrder,
@@ -34,6 +35,7 @@ import {
   type DuffelCreatedOrderLike,
 } from "../services/checkoutRecovery.js";
 import { formatBookingConfirmation, formatTripExtras } from "../services/chatMessages.js";
+import { appendConversationTurn } from "../services/sessionHistory.js";
 import { selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
@@ -108,7 +110,11 @@ const defaultDeps: CheckoutRouteDeps = {
     }
   },
   findDuffelOrder,
-  sendWhatsApp: sendWhatsAppNotification,
+  sendWhatsApp: async (to, body) => {
+    // The web chat page shows saved messages
+    if (isWebChatId(to)) await appendConversationTurn(to, "assistant", "search_agent", body);
+    return sendWhatsAppNotification(to, body);
+  },
   nowMs: () => Date.now(),
 };
 
@@ -140,40 +146,40 @@ function isDuffelExpiredError(err: unknown): boolean {
  */
 const CHECKOUT_ERRORS = {
   price_changed: {
-    en: "The airline changed this price, so nothing was booked. Message me on WhatsApp for the new price.",
-    ar: "غيّرت شركة الطيران السعر، ولم يتم حجز أي شيء. راسلني على واتساب للحصول على السعر الجديد.",
+    en: "The airline changed this price, so nothing was booked. Message me in the chat for the new price.",
+    ar: "غيّرت شركة الطيران السعر، ولم يتم حجز أي شيء. راسلني في المحادثة للحصول على السعر الجديد.",
   },
   bags_unavailable: {
-    en: "The airline no longer sells the extra bag for this flight, so nothing was booked. Message me on WhatsApp for other options.",
-    ar: "لم تعد شركة الطيران توفر الشنطة الإضافية لهذه الرحلة، ولم يتم حجز أي شيء. راسلني على واتساب لخيارات أخرى.",
+    en: "The airline no longer sells the extra bag for this flight, so nothing was booked. Message me in the chat for other options.",
+    ar: "لم تعد شركة الطيران توفر الشنطة الإضافية لهذه الرحلة، ولم يتم حجز أي شيء. راسلني في المحادثة لخيارات أخرى.",
   },
   expired: {
-    en: "This link has expired and nothing was booked. Message me on WhatsApp for the latest prices.",
-    ar: "انتهت صلاحية هذا الرابط ولم يتم حجز أي شيء. راسلني على واتساب للحصول على أحدث الأسعار.",
+    en: "This link has expired and nothing was booked. Message me in the chat for the latest prices.",
+    ar: "انتهت صلاحية هذا الرابط ولم يتم حجز أي شيء. راسلني في المحادثة للحصول على أحدث الأسعار.",
   },
   not_issued: {
-    en: "This payment did not go through: no ticket was issued and nothing was charged. Message me on WhatsApp for a new link.",
-    ar: "لم تكتمل عملية الدفع: لم تصدر تذكرة ولم يتم خصم أي مبلغ. راسلني على واتساب للحصول على رابط جديد.",
+    en: "This payment did not go through: no ticket was issued and nothing was charged. Message me in the chat for a new link.",
+    ar: "لم تكتمل عملية الدفع: لم تصدر تذكرة ولم يتم خصم أي مبلغ. راسلني في المحادثة للحصول على رابط جديد.",
   },
   refused: {
-    en: "The airline did not accept this booking, so nothing was booked. Try again, or message me on WhatsApp.",
-    ar: "لم تقبل شركة الطيران هذا الحجز، ولم يتم حجز أي شيء. حاول مرة أخرى أو راسلني على واتساب.",
+    en: "The airline did not accept this booking, so nothing was booked. Try again, or message me in the chat.",
+    ar: "لم تقبل شركة الطيران هذا الحجز، ولم يتم حجز أي شيء. حاول مرة أخرى أو راسلني في المحادثة.",
   },
   in_progress: {
-    en: "This booking is still being processed. Don't pay again. Open this link again in a few minutes, or ask me on WhatsApp to show your booking.",
-    ar: "هذا الحجز قيد المعالجة. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني على واتساب عرض حجزك.",
+    en: "This booking is still being processed. Don't pay again. Open this link again in a few minutes, or ask me in the chat to show your booking.",
+    ar: "هذا الحجز قيد المعالجة. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني في المحادثة عرض حجزك.",
   },
   unknown: {
-    en: "The airline has not confirmed your ticket yet. Don't pay again. Open this link again in a few minutes, or ask me on WhatsApp to show your booking.",
-    ar: "لم تؤكد شركة الطيران تذكرتك بعد. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني على واتساب عرض حجزك.",
+    en: "The airline has not confirmed your ticket yet. Don't pay again. Open this link again in a few minutes, or ask me in the chat to show your booking.",
+    ar: "لم تؤكد شركة الطيران تذكرتك بعد. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني في المحادثة عرض حجزك.",
   },
   no_traveler: {
-    en: "Your traveler details are missing, so nothing was booked. Message me on WhatsApp to add them.",
-    ar: "بيانات المسافر غير موجودة، ولم يتم حجز أي شيء. راسلني على واتساب لإضافتها.",
+    en: "Your traveler details are missing, so nothing was booked. Message me in the chat to add them.",
+    ar: "بيانات المسافر غير موجودة، ولم يتم حجز أي شيء. راسلني في المحادثة لإضافتها.",
   },
   server_error: {
-    en: "Something went wrong. Before paying again, ask me on WhatsApp to show your booking.",
-    ar: "حدث خطأ. قبل أن تدفع مرة أخرى، اطلب مني على واتساب عرض حجزك.",
+    en: "Something went wrong. Before paying again, ask me in the chat to show your booking.",
+    ar: "حدث خطأ. قبل أن تدفع مرة أخرى، اطلب مني في المحادثة عرض حجزك.",
   },
 } as const;
 

@@ -4,6 +4,7 @@ import {
   getDuffelOfferById,
   searchRawDuffelOffers,
 } from "../config/duffel.js";
+import { keepBookableOffers } from "../config/webChat.js";
 import {
   findSameFlightOffers,
   rankOffersByTrueCost,
@@ -31,10 +32,13 @@ export interface OfferSource {
   searchOffers: (criteria: SearchCriteria) => Promise<RankableOffer[]>;
 }
 
-export const duffelOfferSource: OfferSource = {
-  fetchOffer: getDuffelOfferById,
-  searchOffers: async (criteria) => (await searchRawDuffelOffers(criteria)).offers ?? [],
-};
+export function createOfferSource(phoneNumber: string): OfferSource {
+  return {
+    fetchOffer: getDuffelOfferById,
+    searchOffers: async (criteria) =>
+      keepBookableOffers(phoneNumber, (await searchRawDuffelOffers(criteria)).offers ?? []),
+  };
+}
 
 function hasTimeLeft(offerExpiresAt: string, nowMs: number): boolean {
   return Date.parse(offerExpiresAt) - nowMs > MIN_REMAINING_MS;

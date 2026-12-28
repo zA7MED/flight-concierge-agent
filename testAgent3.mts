@@ -167,7 +167,14 @@ let onCreate: (order: Row) => void = () => {};
 let livePrices: Record<string, string> = {}; // Lookup prices that differ from the search price
 
 const duffel = getDuffelClient() as any;
-duffel.offerRequests.create = async () => ({ data: { id: "orq_1", offers: inventory } });
+duffel.offerRequests.create = async ({ slices }: Row) => ({
+  data: {
+    id: "orq_1",
+    offers: inventory.filter((o) =>
+      o.slices[0].segments[0].departing_at.startsWith(slices[0].departure_date)
+    ),
+  },
+});
 duffel.offers.get = async (id: string) => {
   const offer = inventory.find((o) => o.id === id);
   if (!offer) throw { meta: { status: 404 }, errors: [{ code: "not_found", message: "" }] };
@@ -273,6 +280,22 @@ reset();
 other = await disrupt(1, { simulateZeroAlternatives: true });
 assert.equal(other.recoveryStatus, "escalation_required");
 assert.equal(whatsappSent[0].text.body, other.aiAlert);
+
+// The late flight was the only one that day: look at the next day
+reset();
+const nextDay = new Date(Date.parse(DAY) + 86_400_000).toISOString().slice(0, 10);
+inventory = [inventory[0], makeOffer("off_next", "BA1516", `${nextDay}T05:25`, "210.00")];
+other = await disrupt();
+assert.deepEqual(other.options.map((o) => o.offerId), ["off_next"]);
+
+// Web chat: only airlines that can issue test tickets, and nothing is sent to WhatsApp
+reset();
+tables.orders[0].phone_number = `web:${"a1".repeat(16)}`;
+other = await disrupt();
+assert.deepEqual(other.options.map((o) => o.offerId), ["off_b"]);
+assert.equal(other.whatsappAlert?.sent, true);
+assert.equal(whatsappSent.length, 0);
+assert.equal(tables.session_messages.length, 1);
 
 // Minor delays stay silent
 reset();

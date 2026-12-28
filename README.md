@@ -2,7 +2,7 @@
 
 Najm finds, books and fixes flights in one WhatsApp chat, in English and Arabic (Gulf, Egyptian and neutral). You see the full price, bags included, before you pay. If your flight is delayed or cancelled, Najm writes to you first with other flights.
 
-**Live site:** https://flight-concierge-agent.vercel.app ([status](https://flight-concierge-agent.vercel.app/health))
+**Try it in your browser:** https://flight-concierge-agent.vercel.app/chat ([status](https://flight-concierge-agent.vercel.app/health))
 
 > This is a test version. Flights and booking numbers come from the Duffel Sandbox, and no real card is charged.
 
@@ -30,8 +30,10 @@ Built with TypeScript, Express, the OpenAI Agents SDK with Google Gemini, Duffel
 ## Limits in this version
 
 - One adult per booking. Najm says so when someone asks for more travelers or a child.
-- Delays and cancellations are started from the simulator page. Airline changes are not monitored live yet.
-- WhatsApp's test number only answers phones registered with it (up to 5).
+- Delays and cancellations are started from the simulator page, or with "Delay my flight" in the web chat. Airline changes are not monitored live yet.
+- WhatsApp's test number only answers phones registered with it (up to 5). Everyone else can use the web chat page, which runs the same agents.
+- The web chat accepts 8 messages a minute per chat, and only runs with a Duffel test key.
+- The web chat shows five airlines (British Airways, Iberia, Lufthansa, Air India and Duffel Airways), because most others cannot issue tickets in Duffel's test mode. The list is in `src/config/webChat.ts`.
 - WhatsApp only delivers a delay alert if the traveler wrote to Najm in the last 24 hours.
 
 ## Run it locally
@@ -46,6 +48,7 @@ You need Node.js 22 or newer, and free accounts for Google AI Studio, Duffel, Su
    3. `supabase/agent3_disruption_migration.sql`
    4. `supabase/rls_hardening_migration.sql` (last, because it locks all the tables)
 4. Start the server: `npm run dev`
+5. Open http://localhost:3000/chat. Payment links use `BASE_URL`, so set it to `http://localhost:3000`.
 
 To try a delay, open `/simulator.html` and enter your `DISRUPTION_API_KEY`.
 
@@ -57,6 +60,7 @@ These run without any keys:
 npm run typecheck
 npm run test:evidence
 npm run test:chat
+npm run test:webchat
 npm run test:reply
 npm run test:safety
 npm run test:booking

@@ -11,7 +11,8 @@ import {
   getSupabaseClient,
   saveBookedOrder,
 } from "../config/supabase.js";
-import { normalizeWhatsAppNumber } from "../config/twilio.js";
+import { normalizeWhatsAppNumber, toE164PhoneNumber } from "../config/twilio.js";
+import { keepBookableOffers } from "../config/webChat.js";
 import { sendWhatsAppNotification } from "../config/whatsapp.js";
 import { startPendingDisruption } from "../services/pendingDisruption.js";
 import { appendConversationTurn } from "../services/sessionHistory.js";
@@ -670,7 +671,8 @@ async function searchDuffelReplacementOffers(
   destinationIata: string,
   departureDate: string,
   passengerCount: number,
-  cabinClass: CabinClass
+  cabinClass: CabinClass,
+  phoneNumber: string | null
 ): Promise<{ offerRequestId: string; offers: RankableOffer[] }> {
   const duffel = getDuffelClient();
   const passengers = Array.from({ length: passengerCount }, () => ({
@@ -698,7 +700,7 @@ async function searchDuffelReplacementOffers(
 
   return {
     offerRequestId: response.data.id,
-    offers: response.data.offers ?? [],
+    offers: keepBookableOffers(phoneNumber, response.data.offers ?? []),
   };
 }
 
@@ -1775,7 +1777,8 @@ export async function runDisruptionAgent(
         ctx.destinationIata,
         searchedDate,
         ctx.passengerCount,
-        ctx.cabinClass
+        ctx.cabinClass,
+        ctx.phoneNumber
       );
       rawOffers = search1.offers;
       logStep(
@@ -1784,20 +1787,22 @@ export async function runDisruptionAgent(
         `🔍 Duffel Sandbox (${search1.offerRequestId}): Received ${rawOffers.length} offers for ${searchedDate}.`
       );
 
-      // FR-4.4: Check within 24h (+1 day) if initial date returned 0 offers and budget remains
-      if (rawOffers.length === 0 && Date.now() - startMs < 4500) {
+      // FR-4.4: Check the next day if nothing else flies on the first date and budget remains
+      const hasOtherFlight = rawOffers.some((offer) => !isDisruptedFlight(offer, ctx));
+      if (!hasOtherFlight && Date.now() - startMs < 4500) {
         const nextDay = addDaysIsoDate(searchedDate, 1);
         logStep(
           logs,
           startMs,
-          `🔄 0 offers on ${searchedDate}; checking next day within 24h window (${nextDay})...`
+          `🔄 No other flight on ${searchedDate}; checking next day within 24h window (${nextDay})...`
         );
         const search2 = await searchDuffelReplacementOffers(
           ctx.originIata,
           ctx.destinationIata,
           nextDay,
           ctx.passengerCount,
-          ctx.cabinClass
+          ctx.cabinClass,
+          ctx.phoneNumber
         );
         rawOffers = search2.offers;
         searchedDate = nextDay;
@@ -2020,7 +2025,8 @@ function buildDuffelPassengers(
     const given = supplied[idx];
     const saved = idx === 0 ? leadProfile : null;
     const title = given?.title ?? saved?.title;
-    const phone = (given?.phoneNumber?.trim() || contactPhone).replace(/^whatsapp:/i, "");
+    const givenPhone = given?.phoneNumber?.trim() || contactPhone;
+    const phone = givenPhone ? toE164PhoneNumber(givenPhone) : "";
     const details = {
       title: title ?? "",
       givenName: given?.givenName?.trim() || saved?.givenName || "",
@@ -2050,7 +2056,7 @@ function buildDuffelPassengers(
       family_name: details.familyName,
       born_on: details.dateOfBirth,
       email: details.email,
-      phone_number: phone.startsWith("+") ? phone : `+${phone}`,
+      phone_number: phone,
     };
     if (offer.passenger_identity_documents_required) {
       passenger.identity_documents = [
@@ -2421,7 +2427,8 @@ export async function confirmDisruptionRebooking(
         ctx.destinationIata,
         ctx.departureDate,
         ctx.passengerCount,
-        ctx.cabinClass
+        ctx.cabinClass,
+        ctx.phoneNumber
       );
       offers = search.offers.filter((o) => isFreshDuffelOffer(o, ctx.passengerCount));
     } catch (err) {

@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#A900C7" />
+  <title>Chat | Najm</title>
+  <style>
+    :root {
+      /* Logo gradient */
+      --brand-gradient: linear-gradient(180deg, #a900c7 0%, #52009e 100%);
+      --bg: #f8f4fb;
+      --surface: #ffffff;
+      --text: #1f0a33;
+      --text-muted: #5c4a6e;
+      --border: #e9dff2;
+      --primary: #7d00b3;
+      --tint: #f3eaf9;
+      --danger: #b91c1c;
+      --danger-bg: #fef2f2;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    button { font: inherit; cursor: pointer; }
+    button:disabled { cursor: not-allowed; }
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    header :focus-visible { outline-color: #ffffff; }
+    .hidden { display: none !important; }
+    .column { width: 100%; max-width: 720px; margin: 0 auto; }
+
+    header { background: var(--brand-gradient); color: #ffffff; padding: 12px 16px; }
+    header .column { display: flex; align-items: center; gap: 12px; }
+    .logo { width: 44px; height: auto; flex: none; }
+    .title { flex: 1; min-width: 0; }
+    h1 { font-size: 18px; line-height: 1.25; }
+    .subtitle { font-size: 13px; color: #f3e0fa; }
+    .header-btn {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 999px;
+      min-height: 36px;
+      padding: 0 14px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .header-btn:hover { background: rgba(255, 255, 255, 0.24); }
+
+    main { flex: 1; overflow-y: auto; padding: 16px; }
+    #messages { display: flex; flex-direction: column; gap: 10px; }
+
+    .bubble {
+      max-width: 86%;
+      padding: 10px 14px;
+      border-radius: 16px;
+      font-size: 15px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .bubble.najm { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); }
+    .bubble.you { align-self: flex-end; background: var(--primary); color: #ffffff; }
+    .bubble .date { white-space: nowrap; }
+    .bubble a { color: var(--primary); }
+    .bubble a.pay {
+      display: block;
+      margin: 6px 0;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--brand-gradient);
+      color: #ffffff;
+      font-weight: 700;
+      text-align: center;
+      text-decoration: none;
+      white-space: normal;
+    }
+    .bubble a.pay:hover { filter: brightness(1.12); }
+
+    .welcome { padding: 12px 0 20px; }
+    .welcome h2 { font-size: 22px; line-height: 1.3; margin-bottom: 6px; }
+    .welcome p { font-size: 15px; color: var(--text-muted); }
+    .examples { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; }
+    .example {
+      background: var(--surface);
+      color: var(--primary);
+      border: 1px solid #d9c8e8;
+      border-radius: 16px;
+      padding: 10px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      text-align: start;
+    }
+    .example:hover { background: var(--tint); }
+
+    .typing { display: flex; align-items: center; gap: 5px; min-height: 44px; font-size: 14px; color: var(--text-muted); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); animation: pulse 1.2s infinite ease-in-out; }
+    .dot:nth-child(2) { animation-delay: 0.2s; }
+    .dot:nth-child(3) { animation-delay: 0.4s; }
+    #typingText:not(:empty) { margin-inline-start: 6px; }
+    @keyframes pulse { 0%, 60%, 100% { opacity: 0.3; } 30% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .dot { animation: none; opacity: 0.7; } }
+
+    footer { background: var(--surface); border-top: 1px solid var(--border); padding: 12px 16px; }
+    .error {
+      background: var(--danger-bg);
+      color: var(--danger);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+    .demo {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--tint);
+      border-radius: 12px;
+      padding: 8px 8px 8px 14px;
+      margin-bottom: 10px;
+      font-size: 14px;
+    }
+    [dir="rtl"] .demo { padding: 8px 14px 8px 8px; }
+    .demo button {
+      flex: none;
+      background: var(--surface);
+      color: var(--primary);
+      border: 1px solid #d9c8e8;
+      border-radius: 10px;
+      min-height: 40px;
+      padding: 0 14px;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    form { display: flex; align-items: flex-end; gap: 8px; }
+    textarea {
+      flex: 1;
+      min-width: 0;
+      resize: none;
+      font: inherit;
+      font-size: 16px; /* Smaller text makes iPhones zoom in */
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid #d9c8e8;
+      border-radius: 14px;
+      padding: 10px 14px;
+      min-height: 46px;
+      max-height: 130px;
+    }
+    textarea::placeholder { color: #75638a; opacity: 1; }
+    .send {
+      flex: none;
+      min-height: 46px;
+      padding: 0 20px;
+      border: none;
+      border-radius: 14px;
+      background: var(--brand-gradient);
+      color: #ffffff;
+      font-weight: 700;
+    }
+    .send:hover:not(:disabled) { filter: brightness(1.12); }
+    .send:disabled, .demo button:disabled, .example:disabled { opacity: 0.5; }
+    .note { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
+    .note a, .link-btn { color: var(--primary); text-decoration: underline; }
+    .link-btn { background: none; border: none; font-size: 12px; padding: 4px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="column">
+      <svg class="logo" viewBox="0 0 510 358" fill="#fff" aria-hidden="true">
+        <path d="M28.0851 0H141.847C158.319 0 177.28 11.8503 183.797 25.715L240.442 146.232C223.851 150.498 176.924 166.97 161.519 174.673L144.099 138.055L133.315 187.945C96.5795 206.55 51.43 238.783 24.293 271.015L73.2345 60.0808C82.1222 21.686 54.8666 9.00619 28.0851 0Z" />
+        <path d="M324.341 0H415.944L387.74 121.821C356.1 124.665 324.578 128.575 293.294 133.789L324.341 0Z" />
+        <path d="M376.957 158.201L344.724 297.086C339.154 321.497 342.472 343.539 387.74 357.048H272.2C255.965 357.048 238.546 343.776 232.265 330.266L193.396 247.552C214.253 228.591 238.309 213.304 263.787 199.795L272.911 220.77L280.021 191.855C309.647 176.806 344.131 165.074 376.957 158.201Z" />
+        <path d="M0 357.048C70.3905 186.049 296.967 132.486 445.806 133.552C322.919 142.796 151.209 205.246 92.0764 357.048H61.9768C98.9496 260.943 173.369 213.068 231.317 181.901C165.785 202.876 70.6275 257.269 31.4032 357.048H0Z" />
+        <path d="M434.549 110.207L509.205 127.153L437.393 155.831L453.035 132.249L434.549 110.207Z" />
+      </svg>
+      <div class="title">
+        <h1 data-i18n="name"></h1>
+        <div class="subtitle" data-i18n="subtitle"></div>
+      </div>
+      <button id="langToggle" class="header-btn" type="button"></button>
+    </div>
+  </header>
+
+  <main id="scroller">
+    <div class="column">
+      <section id="welcome" class="welcome hidden">
+        <h2 data-i18n="welcomeTitle"></h2>
+        <p data-i18n="welcomeText"></p>
+        <div id="examples" class="examples"></div>
+      </section>
+      <div id="messages" role="log" aria-live="polite"></div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="column">
+      <div id="error" class="error hidden" role="alert"></div>
+      <div id="demo" class="demo hidden">
+        <span data-i18n="demoText"></span>
+        <button id="delayBtn" type="button" data-i18n="demoButton"></button>
+      </div>
+      <form id="form">
+        <textarea id="input" rows="1" maxlength="500" dir="auto" enterkeyhint="send"></textarea>
+        <button id="send" class="send" type="submit" data-i18n="send"></button>
+      </form>
+      <p class="note">
+        <span data-i18n="note"></span>
+        <a href="/privacy" target="_blank" rel="noopener" data-i18n="privacy"></a> ·
+        <button id="deleteBtn" class="link-btn" type="button" data-i18n="deleteData"></button>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    const I18N = {
+      en: {
+        name: "Najm",
+        toggle: "عربي",
+        subtitle: "Finds and books flights in chat",
+        welcomeTitle: "Where would you like to fly?",
+        welcomeText: "Write your route, date and bags in English or Arabic. Or try one of these:",
+        placeholder: "Write a message",
+        send: "Send",
+        note: "Test version with 5 airlines: no real tickets or payments. Please use made-up traveler details.",
+        privacy: "Privacy",
+        deleteData: "Delete my data",
+        deleteConfirm: "Delete this chat, your traveler details and your test bookings? You can't undo this.",
+        payButton: "Open the payment page",
+        demoText: "Demo: see what happens when your flight is late",
+        demoButton: "Delay my flight",
+        slow: "Still working on it...",
+        errors: {
+          too_many: "Too many messages. Wait a minute, then send it again.",
+          already_delayed: "You already got an alert for this flight. Reply to it in the chat.",
+          no_booking: "There is no upcoming flight to delay.",
+          unavailable: "The chat is not available right now.",
+          failed: "That did not work. Send your message again.",
+          offline: "The connection was lost. Check your internet, then send it again.",
+        },
+      },
+      ar: {
+        name: "نجم",
+        toggle: "EN",
+        subtitle: "يبحث عن الرحلات ويحجزها في المحادثة",
+        welcomeTitle: "إلى أين تريد السفر؟",
+        welcomeText: "اكتب المسار والتاريخ والشنط بالعربية أو الإنجليزية، أو جرّب أحد هذه الأمثلة:",
+        placeholder: "اكتب رسالة",
+        send: "إرسال",
+        note: "نسخة تجريبية مع 5 شركات طيران: لا تذاكر حقيقية ولا مدفوعات حقيقية. استخدم بيانات مسافر غير حقيقية.",
+        privacy: "الخصوصية",
+        deleteData: "حذف بياناتي",
+        deleteConfirm: "هل تريد حذف المحادثة وبيانات المسافر والحجوزات التجريبية؟ لا يمكن التراجع عن ذلك.",
+        payButton: "افتح صفحة الدفع",
+        demoText: "تجربة: شاهد ما يحدث إذا تأخرت رحلتك",
+        demoButton: "أخّر رحلتي",
+        slow: "ما زلت أعمل على طلبك...",
+        errors: {
+          too_many: "رسائل كثيرة. انتظر دقيقة ثم أرسلها مرة أخرى.",
+          already_delayed: "وصلك تنبيه عن هذه الرحلة من قبل. رد عليه في المحادثة.",
+          no_booking: "لا توجد رحلة قادمة لتأخيرها.",
+          unavailable: "المحادثة غير متاحة الآن.",
+          failed: "حدث خطأ. أرسل رسالتك مرة أخرى.",
+          offline: "انقطع الاتصال. تأكد من الإنترنت ثم أرسلها مرة أخرى.",
+        },
+      },
+    };
+    // A date three weeks ahead, so the examples always work
+    const soon = new Date(Date.now() + 21 * 86_400_000);
+    const day = (locale) => soon.toLocaleDateString(locale, { day: "numeric", month: "long" });
+    const EXAMPLES = [
+      `Dubai to London on ${day("en-GB")}, one way, one bag, any time`,
+      `أبي رحلة من دبي للقاهرة يوم ${day("ar-AE-u-nu-latn")}، ذهاب بس، مع شنطة، أي وقت`,
+      `عايز أسافر من القاهرة لدبي يوم ${day("ar-EG-u-nu-latn")}، رايح بس، بشنطة واحدة، أي وقت`,
+    ];
+
+    const POLL_MS = 5000;
+    const POLL_FOR_MS = 15 * 60_000; // Stop asking for news when nobody has used the chat
+
+    const $ = (id) => document.getElementById(id);
+    let lang = navigator.language?.startsWith("ar") ? "ar" : "en";
+    try { lang = localStorage.getItem("najmLang") || lang; } catch {}
+    let lastId = 0;
+    let busy = false;
+    let lastActive = Date.now();
+    let errorCode = null;
+
+    function applyLanguage() {
+      const dict = I18N[lang];
+      document.documentElement.lang = lang;
+      document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+      document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = dict[el.dataset.i18n]; });
+      document.querySelectorAll("a.pay").forEach((el) => { el.textContent = dict.payButton; });
+      $("langToggle").textContent = dict.toggle;
+      $("langToggle").lang = lang === "ar" ? "en" : "ar";
+      $("input").placeholder = dict.placeholder;
+      $("input").setAttribute("aria-label", dict.placeholder);
+      showError(errorCode);
+    }
+
+    function showError(code) {
+      errorCode = code;
+      $("error").classList.toggle("hidden", !code);
+      $("error").textContent = code ? I18N[lang].errors[code] ?? I18N[lang].errors.failed : "";
+    }
+
+    /** Shows *bold*, dates and links. Text is never read as HTML. */
+    function fillText(el, text) {
+      let end = 0;
+      for (const match of text.matchAll(/https?:\/\/[^\s<>"]+|\*([^*\n]+)\*|\d{4}-\d\d-\d\d \d\d:\d\d/g)) {
+        el.append(text.slice(end, match.index));
+        end = match.index + match[0].length;
+        if (match[1]) {
+          const strong = document.createElement("strong");
+          strong.textContent = match[1];
+          el.append(strong);
+          continue;
+        }
+        if (/^\d/.test(match[0])) {
+          // Keeps a date in one piece and in order inside Arabic text
+          const date = document.createElement("bdi");
+          date.className = "date";
+          date.textContent = match[0];
+          el.append(date);
+          continue;
+        }
+        const url = new URL(match[0]);
+        const link = document.createElement("a");
+        link.target = "_blank";
+        link.rel = "noopener";
+        if (url.origin === location.origin && url.pathname.startsWith("/checkout/")) {
+          url.hash = "chat"; // The payment page then offers the way back
+          link.className = "pay";
+          link.textContent = I18N[lang].payButton;
+        } else {
+          link.textContent = match[0];
+        }
+        link.href = url.href;
+        el.append(link);
+      }
+      el.append(text.slice(end));
+    }
+
+    function addBubble(from, text) {
+      $("welcome").classList.add("hidden");
+      const bubble = document.createElement("div");
+      bubble.className = `bubble ${from}`;
+      // Arabic messages can start with an airline name, which "auto" would align left
+      bubble.dir = /[\u0600-\u06FF]/.test(text) ? "rtl" : "ltr";
+      fillText(bubble, text);
+      $("messages").append(bubble);
+      return bubble;
+    }
+
+    function scrollToEnd() {
+      $("scroller").scrollTop = $("scroller").scrollHeight;
+    }
+
+    function show(data) {
+      let first = null;
+      for (const message of data.messages) {
+        const bubble = addBubble(message.from, message.text);
+        if (message.from === "najm") first ??= bubble;
+      }
+      for (const message of data.messages) lastId = Math.max(lastId, message.id);
+      $("demo").classList.toggle("hidden", !data.canDelayFlight);
+      if (first) {
+        scrollToEnd();
+        // A long reply is read from its start
+        if (first.offsetHeight > $("scroller").clientHeight) first.scrollIntoView();
+      }
+    }
+
+    function setBusy(value) {
+      busy = value;
+      $("send").disabled = value;
+      $("delayBtn").disabled = value;
+      document.querySelectorAll(".example").forEach((el) => { el.disabled = value; });
+    }
+
+    /** Returns the answer, or null after showing what went wrong. */
+    async function request(path, body) {
+      showError(null);
+      setBusy(true);
+      lastActive = Date.now();
+      const typing = document.createElement("div");
+      typing.className = "bubble najm typing";
+      typing.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span><span id="typingText"></span>';
+      $("messages").append(typing);
+      scrollToEnd();
+      const slowTimer = setTimeout(() => { $("typingText").textContent = I18N[lang].slow; }, 10_000);
+      try {
+        const res = await fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, after: lastId }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) return data;
+        showError(data.error || "failed");
+      } catch {
+        showError("offline");
+      } finally {
+        clearTimeout(slowTimer);
+        typing.remove();
+        setBusy(false);
+      }
+      return null;
+    }
+
+    async function sendMessage(text) {
+      if (busy || !text) return;
+      const isFirst = lastId === 0;
+      const mine = addBubble("you", text);
+      const data = await request("/api/chat", { text });
+      if (data) {
+        show(data);
+      } else {
+        // Give the text back, so it can be sent again
+        mine.remove();
+        if (!$("input").value) $("input").value = text;
+        resizeInput();
+        if (isFirst) $("welcome").classList.remove("hidden");
+      }
+      $("input").focus({ preventScroll: true });
+    }
+
+    /** Loads the saved chat, and later the messages Najm sends on its own. */
+    async function refresh() {
+      if (busy) return;
+      try {
+        const res = await fetch(`/api/chat?after=${lastId}`);
+        if (busy) return; // A message was sent meanwhile, and its answer brings the news
+        const data = await res.json();
+        if (!res.ok) return showError(data.error);
+        // An answer that arrived meanwhile may already have shown some of these
+        show({ ...data, messages: data.messages.filter((message) => message.id > lastId) });
+      } catch {
+        // The next try may work
+      }
+      if (lastId === 0) $("welcome").classList.remove("hidden");
+    }
+
+    function resizeInput() {
+      const input = $("input");
+      input.style.height = "auto";
+      input.style.height = `${input.scrollHeight + 2}px`;
+    }
+
+    function submit() {
+      if (busy) return;
+      const text = $("input").value.trim();
+      $("input").value = "";
+      resizeInput();
+      sendMessage(text);
+    }
+
+    $("form").addEventListener("submit", (event) => { event.preventDefault(); submit(); });
+    $("input").addEventListener("input", resizeInput);
+    $("input").addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      submit();
+    });
+    $("delayBtn").addEventListener("click", async () => {
+      const data = await request("/api/chat/delay", {});
+      if (data) show(data);
+    });
+    $("deleteBtn").addEventListener("click", async () => {
+      if (busy || !confirm(I18N[lang].deleteConfirm)) return;
+      if (await request("/api/chat/delete", {})) location.reload();
+    });
+    $("langToggle").addEventListener("click", () => {
+      lang = lang === "ar" ? "en" : "ar";
+      try { localStorage.setItem("najmLang", lang); } catch {}
+      applyLanguage();
+    });
+
+    for (const text of EXAMPLES) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "example";
+      button.dir = "auto";
+      button.textContent = text;
+      button.addEventListener("click", () => sendMessage(text));
+      $("examples").append(button);
+    }
+
+    // After paying in the other tab, the confirmation is waiting here
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      lastActive = Date.now();
+      refresh();
+    });
+    setInterval(() => {
+      if (!document.hidden && lastId > 0 && Date.now() - lastActive < POLL_FOR_MS) refresh();
+    }, POLL_MS);
+
+    applyLanguage();
+    refresh().then(scrollToEnd);
+  </script>
+</body>
+</html>

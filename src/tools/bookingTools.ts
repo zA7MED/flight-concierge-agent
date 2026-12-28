@@ -18,7 +18,7 @@ import {
   upsertSession,
 } from "../config/supabase.js";
 import {
-  duffelOfferSource,
+  createOfferSource,
   resolveSelectedFlight,
   type SelectionResult,
 } from "../services/offerRefresh.js";
@@ -109,7 +109,11 @@ export interface DuffelCancellationQuoteLike {
 
 export interface BookingToolDeps {
   expirePendingCheckoutSessions: (phoneNumber: string) => Promise<void>;
-  resolveFlight: (flight: RankedFlight, criteria: SearchCriteria) => Promise<SelectionResult>;
+  resolveFlight: (
+    flight: RankedFlight,
+    criteria: SearchCriteria,
+    phoneNumber: string
+  ) => Promise<SelectionResult>;
   saveProfile: (profile: SavedProfile) => Promise<SavedProfile>;
   getDuffelOfferById: (offerId: string) => Promise<DuffelOfferLike>;
   getSavedProfileByPhone: (phoneNumber: string) => Promise<SavedProfile | null>;
@@ -127,8 +131,8 @@ export interface BookingToolDeps {
 
 const defaultDeps: BookingToolDeps = {
   expirePendingCheckoutSessions,
-  resolveFlight: (flight, criteria) =>
-    resolveSelectedFlight(flight, criteria, duffelOfferSource),
+  resolveFlight: (flight, criteria, phoneNumber) =>
+    resolveSelectedFlight(flight, criteria, createOfferSource(phoneNumber)),
   saveProfile,
   getDuffelOfferById,
   getSavedProfileByPhone,
@@ -204,7 +208,11 @@ async function refreshSelection(
 
   let result: SelectionResult;
   try {
-    result = await deps.resolveFlight(selected, session.lastSearchCriteria);
+    result = await deps.resolveFlight(
+      selected,
+      session.lastSearchCriteria,
+      session.phoneNumber
+    );
   } catch (err) {
     return {
       status: "error",
@@ -936,7 +944,7 @@ export async function executeRequestOrderCancellation(
     return {
       quoted: false,
       error: pnrQuery
-        ? `No booking with PNR ${pnrQuery} was found for your WhatsApp number.`
+        ? `No booking with PNR ${pnrQuery} was found for this traveler.`
         : "You have no active confirmed bookings to cancel.",
     };
   }
@@ -1027,7 +1035,7 @@ export async function executeConfirmOrderCancellation(
     return {
       cancelled: false,
       error: pnr
-        ? `Booking ${pnr} was not found under your WhatsApp number.`
+        ? `Booking ${pnr} was not found for this traveler.`
         : "No active confirmed booking was found to cancel.",
     };
   }

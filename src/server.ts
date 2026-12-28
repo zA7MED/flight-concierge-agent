@@ -10,6 +10,7 @@ import express, {
 import { isMetaWhatsAppConfigured } from "./config/metaWhatsapp.js";
 import { isTwilioConfigured } from "./config/twilio.js";
 import { getActiveWhatsAppProvider } from "./config/whatsapp.js";
+import { chatRouter, createChatRouter, type ChatRouteDeps } from "./routes/chatRoutes.js";
 import {
   checkoutRouter,
   createCheckoutRouter,
@@ -27,6 +28,7 @@ const PUBLIC_DIR = path.resolve(__dirname, "../public");
 export interface CreateAppOptions {
   whatsappDeps?: WhatsAppWebhookDeps;
   checkoutDeps?: CheckoutRouteDeps;
+  chatDeps?: ChatRouteDeps;
 }
 
 /** A simple text page in the colors of the logo. */
@@ -97,6 +99,7 @@ export function createApp(options?: CreateAppOptions): Express {
       endpoints: {
         health: "GET /health",
         whatsappWebhook: "POST /webhook/whatsapp",
+        webChat: "GET /chat",
         checkoutPage: "GET /checkout/:token",
         checkoutApi: "GET /api/checkout/:token",
         confirmBooking: "POST /api/confirm-booking",
@@ -113,7 +116,7 @@ export function createApp(options?: CreateAppOptions): Express {
       .send(
         renderTextPage(
           "Privacy Policy",
-          `<p>Najm is a WhatsApp flight assistant. This is a test version: it uses test flights, and no real card is charged.</p><h2>What we store</h2><ul><li>Your WhatsApp number and your chat messages</li><li>Your traveler details: name, date of birth, email and, if the flight needs it, passport number, expiry date and nationality</li><li>Your searches, bookings and flight changes</li></ul><p>We never ask for or store card numbers.</p><h2>Who receives your data</h2><ul><li><strong>Google (Gemini API)</strong>: reads your messages, and any details you write in them, to understand and answer you. On Google's free plan, Google may use this content to improve its products and people may review it.</li><li><strong>Meta (WhatsApp)</strong>: delivers the messages.</li><li><strong>Duffel</strong>: receives your trip and traveler details to search and book flights with airlines.</li><li><strong>Supabase</strong>: stores our database.</li><li><strong>Vercel</strong>: runs our website and server.</li></ul><p>We do not sell your data or use it for ads.</p><h2>Delete your data</h2><p>See <a href="/data-deletion">how to delete your data</a>. During this test, please do not send information you would not want these services to process.</p>`
+          `<p>Najm is a flight assistant on WhatsApp and on our web chat page. This is a test version: it uses test flights, and no real card is charged.</p><h2>What we store</h2><ul><li>Your chat messages, and your WhatsApp number if you use WhatsApp</li><li>On the web chat page: a cookie that keeps your chat open for 7 days, and a scrambled form of your internet address for about a day, to stop misuse</li><li>Your traveler details: name, date of birth, email and, if the flight needs it, passport number, expiry date and nationality</li><li>Your searches, bookings and flight changes</li></ul><p>We never ask for or store card numbers.</p><h2>Who receives your data</h2><ul><li><strong>Google (Gemini API)</strong>: reads your messages, and any details you write in them, to understand and answer you. On Google's free plan, Google may use this content to improve its products and people may review it.</li><li><strong>Meta (WhatsApp)</strong>: delivers the messages, if you use WhatsApp.</li><li><strong>Duffel</strong>: receives your trip and traveler details to search and book flights with airlines.</li><li><strong>Supabase</strong>: stores our database.</li><li><strong>Vercel</strong>: runs our website and server.</li></ul><p>We do not sell your data or use it for ads.</p><h2>Delete your data</h2><p>See <a href="/data-deletion">how to delete your data</a>. During this test, please do not send information you would not want these services to process.</p>`
         )
       );
   });
@@ -125,7 +128,7 @@ export function createApp(options?: CreateAppOptions): Express {
       .send(
         renderTextPage(
           "Delete Your Data",
-          `<p>To delete your chat history, send the word <strong>reset</strong> to Najm on WhatsApp. This does not delete your traveler details or bookings.</p><p>To delete those too, contact the project team from the same WhatsApp number. We delete them by hand.</p><p>This does not delete copies already received by WhatsApp, Google or Duffel. Their own privacy policies apply. See our <a href="/privacy">privacy policy</a>.</p>`
+          `<p><strong>On the web chat page:</strong> choose <strong>Delete my data</strong>. This deletes your chat, your traveler details and your test bookings.</p><p><strong>On WhatsApp:</strong> to delete your chat history, send the word <strong>reset</strong> to Najm on WhatsApp. This does not delete your traveler details or bookings.</p><p>To delete those too, contact the project team from the same WhatsApp number. We delete them by hand.</p><p>This does not delete copies already received by WhatsApp, Google or Duffel. Their own privacy policies apply. See our <a href="/privacy">privacy policy</a>.</p>`
         )
       );
   });
@@ -164,6 +167,8 @@ export function createApp(options?: CreateAppOptions): Express {
       ? createCheckoutRouter(options.checkoutDeps)
       : checkoutRouter
   );
+
+  app.use(options?.chatDeps ? createChatRouter(options.chatDeps) : chatRouter);
 
   // [M3] Agent 3 — disruption recovery, protected by DISRUPTION_API_KEY
   app.use(disruptionRouter);

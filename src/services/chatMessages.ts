@@ -15,28 +15,28 @@ type Texts = Record<ReplyVoice, string>;
 
 const INTRO: Texts = {
   en: [
-    "Hi, I'm Najm ✈️ your flight assistant. I can:",
+    "Hi, I'm Najm, your flight assistant. I can:",
     "• Find flights and compare full prices, bags included",
     "• Book your flight",
     "• Show, change or cancel your booking",
     "• Find you another flight if yours is delayed or cancelled",
   ].join("\n"),
   ar: [
-    "مرحباً، أنا نجم ✈️ مساعدك لحجز الطيران. يمكنني:",
+    "مرحباً، أنا نجم، مساعدك لحجز الطيران. يمكنني:",
     "• البحث عن رحلات ومقارنة السعر الكامل مع الشنط",
     "• حجز رحلتك",
     "• عرض حجزك أو تغييره أو إلغاؤه",
     "• إيجاد رحلة بديلة إذا تأخرت رحلتك أو أُلغيت",
   ].join("\n"),
   gulf: [
-    "هلا، أنا نجم ✈️ مساعدك لحجز الطيران. أقدر:",
+    "هلا، أنا نجم، مساعدك لحجز الطيران. أقدر:",
     "• أدور لك رحلات وأقارن السعر الكامل مع الشنط",
     "• أحجز رحلتك",
     "• أعرض حجزك أو أغيره أو ألغيه",
     "• ألقى لك رحلة بديلة إذا تأخرت رحلتك أو انلغت",
   ].join("\n"),
   egyptian: [
-    "أهلاً، أنا نجم ✈️ مساعدك لحجز الطيران. أقدر:",
+    "أهلاً، أنا نجم، مساعدك لحجز الطيران. أقدر:",
     "• أدورلك على رحلات وأقارن السعر الكامل بالشنط",
     "• أحجزلك رحلتك",
     "• أعرضلك حجزك أو أغيره أو ألغيه",
@@ -258,13 +258,13 @@ function describeTraveler(profile: SavedProfile, language: SupportedLanguage): s
 
 const ONE_TRAVELER: Record<ReplyVoice, (name: string) => string> = {
   en: (name) =>
-    `I can only book for ${name} in this chat. Other travelers can book from their own WhatsApp.\n\nIf the saved name is wrong, write "My name is" and your name as on the passport.`,
+    `I can only book for ${name} in this chat. Other travelers can book from their own chat.\n\nIf the saved name is wrong, write "My name is" and your name as on the passport.`,
   ar: (name) =>
-    `في هذه المحادثة يمكنني الحجز باسم ${name} فقط. يمكن لغيرك الحجز من الواتساب الخاص به.\n\nإذا كان الاسم المحفوظ خطأ، اكتب "اسمي" ثم اسمك كما في الجواز.`,
+    `في هذه المحادثة يمكنني الحجز باسم ${name} فقط. يمكن لغيرك الحجز من محادثته الخاصة.\n\nإذا كان الاسم المحفوظ خطأ، اكتب "اسمي" ثم اسمك كما في الجواز.`,
   gulf: (name) =>
-    `في هالمحادثة أقدر أحجز باسم ${name} بس. غيرك يقدر يحجز من الواتساب حقه.\n\nإذا الاسم المحفوظ غلط، اكتب "اسمي" وبعدها اسمك مثل الجواز.`,
+    `في هالمحادثة أقدر أحجز باسم ${name} بس. غيرك يقدر يحجز من محادثته.\n\nإذا الاسم المحفوظ غلط، اكتب "اسمي" وبعدها اسمك مثل الجواز.`,
   egyptian: (name) =>
-    `في المحادثة دي أقدر أحجز باسم ${name} بس. أي حد تاني يقدر يحجز من الواتساب بتاعه.\n\nلو الاسم المحفوظ غلط، اكتب "اسمي" وبعدها اسمك زي الجواز.`,
+    `في المحادثة دي أقدر أحجز باسم ${name} بس. أي حد تاني يقدر يحجز من المحادثة بتاعته.\n\nلو الاسم المحفوظ غلط، اكتب "اسمي" وبعدها اسمك زي الجواز.`,
 };
 
 /** Refuses to replace the saved traveler with someone else. */
@@ -273,10 +273,10 @@ export function explainOneTraveler(profile: SavedProfile, voice: ReplyVoice): st
 }
 
 const ONE_ADULT_ONLY: Texts = {
-  en: "I can book for 1 adult at a time, so prices are for 1 adult only. Other adults can book from their own WhatsApp. I can't book for children yet.",
-  ar: "يمكنني الحجز لشخص بالغ واحد في كل مرة، لذلك الأسعار لشخص واحد فقط. يمكن للبالغين الآخرين الحجز من الواتساب الخاص بهم. لا يمكنني الحجز للأطفال حالياً.",
-  gulf: "أقدر أحجز لشخص بالغ واحد كل مرة، فالأسعار لشخص واحد بس. الكبار الثانين يقدرون يحجزون من الواتساب حقهم. ما أقدر أحجز للأطفال للحين.",
-  egyptian: "أقدر أحجز لشخص بالغ واحد كل مرة، فالأسعار لشخص واحد بس. الكبار التانيين يقدروا يحجزوا من الواتساب بتاعهم. لسه مقدرش أحجز للأطفال.",
+  en: "I can book for 1 adult at a time, so prices are for 1 adult only. Other adults can book from their own chat. I can't book for children yet.",
+  ar: "يمكنني الحجز لشخص بالغ واحد في كل مرة، لذلك الأسعار لشخص واحد فقط. يمكن للبالغين الآخرين الحجز من محادثاتهم الخاصة. لا يمكنني الحجز للأطفال حالياً.",
+  gulf: "أقدر أحجز لشخص بالغ واحد كل مرة، فالأسعار لشخص واحد بس. الكبار الثانين يقدرون يحجزون من محادثتهم. ما أقدر أحجز للأطفال للحين.",
+  egyptian: "أقدر أحجز لشخص بالغ واحد كل مرة، فالأسعار لشخص واحد بس. الكبار التانيين يقدروا يحجزوا من المحادثة بتاعتهم. لسه مقدرش أحجز للأطفال.",
 };
 
 /** Puts the limit first, so a group never takes the price of one ticket for the price of all. */

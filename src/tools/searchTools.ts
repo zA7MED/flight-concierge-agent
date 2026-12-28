@@ -7,6 +7,7 @@ import {
   searchRawDuffelOffers,
 } from "../config/duffel.js";
 import { getSavedProfileByPhone, upsertSession } from "../config/supabase.js";
+import { keepBookableOffers } from "../config/webChat.js";
 import { resolveReplyVoice } from "../services/arabicDialect.js";
 import {
   addOneAdultNotice,
@@ -16,7 +17,7 @@ import {
   formatSelectedFlight,
   type TripDetail,
 } from "../services/chatMessages.js";
-import { duffelOfferSource, resolveSelectedFlight } from "../services/offerRefresh.js";
+import { createOfferSource, resolveSelectedFlight } from "../services/offerRefresh.js";
 import {
   asksForGroup,
   findMissingTripDetails,
@@ -303,7 +304,7 @@ export const searchTrueCostFlightsTool = tool({
       };
     }
 
-    const rawOffers = offerRequest.offers ?? [];
+    const rawOffers = keepBookableOffers(context?.phoneNumber, offerRequest.offers ?? []);
     const rankedFlights = await rankOffersWithLiveBagFees(
       rawOffers,
       criteria,
@@ -370,7 +371,7 @@ export const selectFlightOptionTool = tool({
       result = await resolveSelectedFlight(
         selected,
         context.lastSearchCriteria,
-        duffelOfferSource
+        createOfferSource(context.phoneNumber)
       );
     } catch (err) {
       return {
