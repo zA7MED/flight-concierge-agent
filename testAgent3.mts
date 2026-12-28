@@ -11,8 +11,23 @@ const tables: Record<string, Row[]> = {
   disruption_rebookings: [],
   profiles: [],
   disruption_alerts: [],
+  sessions: [],
+  session_messages: [],
 };
 let alertsTableMissing = false;
+
+function canonicalizeJsonb(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(canonicalizeJsonb);
+  if (val !== null && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(obj).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))) {
+      if (obj[k] !== undefined) out[k] = canonicalizeJsonb(obj[k]);
+    }
+    return out;
+  }
+  return val;
+}
 
 // Minimal Supabase REST stand-in: select, insert, upsert and conditional update
 const supabase = http.createServer((req, res) => {
@@ -28,27 +43,40 @@ const supabase = http.createServer((req, res) => {
     if (table === tables.disruption_alerts && alertsTableMissing) {
       return reply(404, { code: "PGRST205", message: "table not found" });
     }
-    const filters = [...url.searchParams].filter(([, value]) => /^(eq|lt)\./.test(value));
-    const matches = table.filter((row) =>
+    const filters = [...url.searchParams].filter(([, value]) => /^(eq|lt|like)\./.test(value));
+    let matches = table.filter((row) =>
       filters.every(([column, value]) =>
         value.startsWith("lt.")
           ? String(row[column]) < value.slice(3)
-          : String(row[column]) === value.slice(3)
+          : value.startsWith("like.")
+            ? String(row[column]).startsWith(value.slice(5).replace(/%$/, ""))
+            : String(row[column]) === value.slice(3)
       )
     );
+    const [orderBy, direction] = (url.searchParams.get("order") ?? "").split(".");
+    if (orderBy) {
+      const sign = direction === "desc" ? -1 : 1;
+      matches = [...matches].sort((a, b) => sign * String(a[orderBy]).localeCompare(String(b[orderBy])));
+    }
+    matches = matches.slice(0, Number(url.searchParams.get("limit") ?? Infinity));
     let rows = matches;
     if (req.method === "PATCH") {
-      matches.forEach((row) => Object.assign(row, JSON.parse(body)));
+      matches.forEach((row) => Object.assign(row, canonicalizeJsonb(JSON.parse(body))));
     } else if (req.method === "DELETE") {
       matches.forEach((row) => table.splice(table.indexOf(row), 1));
     } else if (req.method === "POST") {
-      rows = [JSON.parse(body)].flat();
+      rows = [canonicalizeJsonb(JSON.parse(body))].flat() as Row[];
       const isUpsert = String(req.headers.prefer ?? "").includes("merge-duplicates");
-      if (!isUpsert && rows.some((row) => table.some((r) => r.id === row.id))) {
+      if (!isUpsert && rows.some((row) => row.id && table.some((r) => r.id === row.id))) {
         return reply(409, { code: "23505", message: "duplicate key" });
       }
       for (const row of rows) {
-        const existing = table.find((r) => r.id === row.id);
+        // The real table fills in created_at itself
+        if (table === tables.session_messages) {
+          row.created_at ??= new Date(Date.now() + table.length).toISOString();
+        }
+        const key = row.id !== undefined ? "id" : table === tables.sessions ? "phone_number" : null;
+        const existing = key ? table.find((r) => r[key] === row[key]) : undefined;
         if (existing) Object.assign(existing, row);
         else table.push(row);
       }
@@ -223,20 +251,22 @@ assert.match(noBag.baggageIncluded, /NOT included/);
 assert.match(event.aiAlert!, /مرحباً/);
 assert.ok(event.aiAlert!.includes(`${DAY} 00:50`) && !event.aiAlert!.includes("UTC"));
 
-// The alert reaches the traveler on WhatsApp once, without booking or asking for a reply
+// The alert reaches the traveler on WhatsApp once, without booking
 assert.deepEqual(event.whatsappAlert, { sent: true, repeat: false, reason: null });
 assert.equal(whatsappSent.length, 1);
 assert.equal(whatsappSent[0].to, "971500000001");
 assert.equal(whatsappSent[0].text.body, event.aiAlert);
-assert.match(event.aiAlert!, /لم يتم حجز/);
+assert.match(event.aiAlert!, /ما راح نحجز أي شيء قبل موافقتك/);
+for (const [i, option] of event.options.entries()) {
+  assert.ok(event.aiAlert!.split(`*${i + 1}. `)[1].split("\n")[0].includes(option.flightNumber));
+}
 assert.equal(created.length, 0);
 assert.ok(tables.disruption_events[0].logs.some((l: string) => l.includes("Alert sent")));
 
 reset();
 let other = await disrupt(1, { language: "en" });
-assert.match(other.aiAlert!, /Nothing has been booked/);
-assert.match(other.aiAlert!, /LH 0631.*without enough checked bags/);
-assert.doesNotMatch(other.aiAlert!, /tap|reply|^\d\./im);
+assert.match(other.aiAlert!, /Nothing is booked until you confirm/);
+assert.match(other.aiAlert!, /LH 0631[\s\S]*Checked bags: 0 \(1 fewer than you booked\)/);
 
 // No replacement flights: the traveler is still told
 reset();
@@ -295,7 +325,7 @@ await disrupt();
 assert.equal(whatsappSent.length, 4);
 assert.equal((await disrupt()).whatsappAlert?.repeat, true);
 for (const row of tables.disruption_alerts) {
-  assert.match(row.id, /^[0-9a-f]{64}$/);
+  assert.match(row.id, /^([0-9a-f]{64}|pending:[0-9a-f]{64}:disr_[\w-]+)$/);
   row.sent_at = new Date(Date.now() - 11 * 60_000).toISOString();
 }
 const later = await Promise.all([disrupt(), disrupt()]);
@@ -471,6 +501,275 @@ assert.deepEqual(allowed, [200, 200, 404, 200]);
 assert.equal(tables.disruption_events.length, 2);
 assert.equal(await call("/health"), 200);
 assert.equal(await call("/simulator.html"), 200);
+
+// ---- Rebooking in the chat ----
+const { handleIncomingUserMessage } = await import("./src/services/conversationOrchestrator.js");
+const { appendConversationTurn, loadStoredTurns, clearConversationHistory } = await import(
+  "./src/services/sessionHistory.js"
+);
+const { upsertSession, getOrCreateSession } = await import("./src/config/supabase.js");
+type AgentName = "search_agent" | "booking_agent" | "disruption_agent";
+
+let refund: string | null = "205.00";
+let refundCalls: string[] = [];
+let onCancel: (step: string) => void = () => {};
+duffel.orderCancellations = {
+  create: async ({ order_id }: { order_id: string }) => {
+    assert.equal(order_id, "ord_original");
+    refundCalls.push("quote");
+    onCancel("quote");
+    return { data: { id: "ore_1", refund_amount: refund, refund_currency: "USD" } };
+  },
+  confirm: async (id: string) => {
+    refundCalls.push("cancel");
+    onCancel("cancel");
+    return { data: { id, refund_amount: refund, refund_currency: "USD" } };
+  },
+};
+
+const phone = profile.phoneNumber;
+let agentCalls: string[] = [];
+const say = (message: string) =>
+  handleIncomingUserMessage(phone, message, {
+    getOrCreateSession,
+    upsertSession,
+    loadHistory: async () => [],
+    appendTurn: appendConversationTurn,
+    clearHistory: clearConversationHistory,
+    handleDisruptionReply,
+    runSearchAgent: async () => {
+      agentCalls.push("search");
+      return { reply: "SEARCH", session: await getOrCreateSession(phone), modelUsed: "fake" } as any;
+    },
+    runBookingAgent: async (session) => {
+      agentCalls.push("booking");
+      return { reply: "BOOKING", session, modelUsed: "fake" } as any;
+    },
+  });
+const { handleDisruptionReply, getReplyLanguage, pickOption } = await import(
+  "./src/services/disruptionChat.js"
+);
+const sessionRow = () => tables.sessions.find((r) => r.phone_number === phone)!;
+
+async function startChat(extra: Row = {}, session: Row = {}) {
+  reset();
+  refund = "205.00";
+  refundCalls = [];
+  onCancel = () => {};
+  agentCalls = [];
+  await clearConversationHistory(phone);
+  if (Object.keys(session).length > 0) {
+    await upsertSession({ ...(await getOrCreateSession(phone)), ...session } as any);
+  }
+  event = await disrupt(1, extra);
+  assert.equal(event.whatsappAlert?.sent, true);
+}
+const numberOf = (offerId: string) => String(event.options.findIndex((o) => o.offerId === offerId) + 1);
+const arabicNumber = (n: string) => (n === "1" ? "١" : "٢");
+
+// Arabic: a number shows the details and the refund, and only the confirmation books and cancels
+await startChat();
+assert.equal(sessionRow().active_agent, "disruption_agent");
+let turn = await say(arabicNumber(numberOf("off_a")));
+assert.equal(turn.routedAgent, "disruption_agent");
+assert.equal(created.length, 0);
+assert.match(turn.reply, /EK 0001/);
+assert.match(turn.reply, /نلغي تذكرتك القديمة ويرجع لك 205\.00 USD/);
+assert.match(turn.reply, /تأكيد/);
+assert.deepEqual(refundCalls, ["quote"]);
+turn = await say("تأكيد");
+assert.equal(created.length, 1);
+assert.match(turn.reply, /PNR1/);
+assert.match(turn.reply, /تم إلغاء التذكرة القديمة\. المبلغ المسترد: 205\.00 USD/);
+assert.deepEqual(refundCalls, ["quote", "quote", "cancel"]);
+assert.equal(originalStatus(), "cancelled");
+assert.equal(sessionRow().active_agent, "search_agent");
+assert.ok(!tables.disruption_alerts.some((r) => r.id.startsWith("pending:")));
+
+// "Confirm" before choosing, or a second time, books nothing more
+await startChat({ language: "en" });
+turn = await say("confirm");
+assert.match(turn.reply, /Reply \*1\* or \*2\*/);
+assert.equal(created.length, 0);
+await say(numberOf("off_a"));
+await say("CONFIRM");
+await say("CONFIRM");
+assert.equal(created.length, 1);
+
+// The old ticket is kept unless the traveler agreed to a refund above zero
+for (const [change, text] of [
+  [() => (refund = "0.00"), /would refund 0/],
+  [() => (refund = null), /would refund 0/],
+  [() => (onCancel = () => { throw new Error("not eligible"); }), /couldn't check its refund/],
+  [
+    () => (tables.orders[0].flight.returnFlight = { flightNumber: "BA 1517" }),
+    /includes your return flight/,
+  ],
+  [() => (tables.orders[0].phone_number = "whatsapp:+971500000009"), /couldn't check its refund/],
+] as Array<[() => unknown, RegExp]>) {
+  await startChat({ language: "en" });
+  change();
+  turn = await say(numberOf("off_a"));
+  assert.match(turn.reply, text);
+  turn = await say("yes");
+  assert.equal(created.length, 1);
+  assert.ok(!refundCalls.includes("cancel"));
+  assert.match(turn.reply, /PNR1/);
+  assert.doesNotMatch(turn.reply, /Old ticket cancelled/);
+}
+
+// The refund drops after the traveler agreed, or the cancellation fails: new ticket kept, traveler told
+for (const change of [
+  () => (refund = "50.00"),
+  () => (onCancel = (step) => { if (step === "cancel") throw new Error("timed out"); }),
+]) {
+  await startChat({ language: "en" });
+  await say(numberOf("off_a"));
+  change();
+  turn = await say("confirm");
+  assert.equal(created.length, 1);
+  assert.match(turn.reply, /PNR1[\s\S]*couldn't confirm that your old ticket was cancelled[\s\S]*cancel my booking OLDPNR/);
+  assert.equal(originalStatus(), "rebooked");
+}
+
+// Duffel refuses the new ticket: the old one is not touched, and the traveler can try again
+await startChat({ language: "en" });
+await say(numberOf("off_a"));
+onCreate = () => { throw { meta: { status: 422 }, errors: [{ code: "invalid", message: "rejected" }] }; };
+turn = await say("confirm");
+assert.match(turn.reply, /nothing was booked/);
+assert.ok(!refundCalls.includes("cancel"));
+onCreate = () => {};
+await say("confirm");
+assert.equal(created.length, 1);
+
+// Changed rules and price are both shown in Arabic, then confirmed again
+await startChat();
+await say(numberOf("off_a"));
+inventory[1].total_amount = "315.00";
+inventory[1].conditions = {
+  refund_before_departure: { allowed: true },
+  change_before_departure: { allowed: true, penalty_amount: "40.00", penalty_currency: "USD" },
+} as any;
+turn = await say("نعم");
+assert.equal(created.length, 0);
+assert.match(turn.reply, /السعر: 300 USD ➔ \*315 USD\*/);
+assert.match(turn.reply, /كانت غير قابلة للتعديل، غير قابلة للاسترداد/);
+assert.match(turn.reply, /والآن \*قابلة للتعديل برسوم 40 USD، قابلة للاسترداد\*/);
+turn = await say("نعم");
+assert.equal(created.length, 1);
+assert.match(turn.reply, /315 USD/);
+
+// Only the rules change
+await startChat({ language: "en" });
+await say(numberOf("off_a"));
+inventory[1].conditions = { refund_before_departure: { allowed: true }, change_before_departure: null } as any;
+turn = await say("ok");
+assert.equal(created.length, 0);
+assert.match(turn.reply, /Rules: was Non-changeable fare, non-refundable, now \*Non-changeable fare, refundable\*/);
+assert.doesNotMatch(turn.reply, /• Price: /);
+
+// Duffel writes the same fee as "100" in a search and "100.00" on the live offer: not a change
+await startChat({ language: "en" });
+inventory[1].conditions = { refund_before_departure: null, change_before_departure: { allowed: true, penalty_amount: "100", penalty_currency: "USD" } } as any;
+tables.disruption_alerts.splice(0);
+event = await disrupt(1, { language: "en" });
+await say(numberOf("off_a"));
+inventory[1].conditions = { refund_before_departure: null, change_before_departure: { allowed: true, penalty_amount: "100.00", penalty_currency: "USD" } } as any;
+await say("yes");
+assert.equal(created.length, 1);
+
+// The chosen flight sells out: a "yes" cannot book a flight the traveler has not reviewed
+await startChat({ language: "en" });
+await say(numberOf("off_a"));
+inventory[1] = makeOffer("off_other", "EK0007", `${DAY}T14:00`, "100.00");
+turn = await say("yes");
+assert.match(turn.reply, /EK 0001 is no longer available[\s\S]*EK 0007/);
+await say("yes");
+assert.equal(created.length, 0);
+
+// Any other message reaches Agent 1 or 2, with one reminder, and "replacements" returns to the options
+await startChat({ language: "en" });
+await say(numberOf("off_a"));
+turn = await say("What is the weather like in London?");
+assert.equal(turn.routedAgent, "search_agent");
+assert.match(turn.reply, /^SEARCH\n\n.*Reply \*replacements\*/);
+assert.equal((await say("yes")).reply, "SEARCH");
+assert.equal(created.length, 0, "A yes to another agent must not book the replacement");
+turn = await say("show my replacements");
+assert.match(turn.reply, /\*1\.\*[\s\S]*\*2\.\*/);
+assert.match((await say("yes")).reply, /Reply \*1\* or \*2\*/);
+assert.equal(created.length, 0, "A new list needs a new choice");
+await say("option " + numberOf("off_a"));
+await say("yes");
+assert.equal(created.length, 1);
+
+// Shahd's booking tools stay reachable during an alert
+await startChat({ language: "en" });
+assert.equal((await say("cancel my booking")).routedAgent, "booking_agent");
+assert.equal((await say("show my bookings")).routedAgent, "booking_agent");
+
+// An open payment link survives the alert, and the traveler goes back to it
+await startChat({ language: "en" }, { activeAgent: "booking_agent", activeCheckoutSessionId: "chk_1" });
+assert.equal(sessionRow().active_checkout_session_id, "chk_1");
+turn = await say("cancel");
+assert.match(turn.reply, /Nothing was booked/);
+assert.equal(sessionRow().active_agent, "booking_agent");
+assert.equal(sessionRow().active_checkout_session_id, "chk_1");
+assert.equal((await say("is my link still valid?")).reply, "BOOKING");
+await say("replacements");
+await say(numberOf("off_a"));
+await say("confirm");
+assert.equal(created.length, 1);
+assert.equal(sessionRow().active_agent, "booking_agent");
+assert.equal(sessionRow().active_checkout_session_id, "chk_1");
+
+// Without a link yet, the traveler still returns to the agent they were talking to
+reset();
+await clearConversationHistory(phone);
+await appendConversationTurn(phone, "assistant", "booking_agent" as AgentName, "What is your date of birth?");
+event = await disrupt(1, { language: "en" });
+assert.equal((await loadStoredTurns(phone)).at(-1)?.agent, "disruption_agent");
+assert.equal((await say("3 February 1990")).routedAgent, "booking_agent");
+
+// WhatsApp refuses the alert: numbers keep their normal meaning
+reset();
+await clearConversationHistory(phone);
+onWhatsApp = () => new Response("window closed", { status: 400 });
+await disrupt();
+assert.equal(sessionRow().active_agent, "search_agent");
+assert.ok(!tables.disruption_alerts.some((r) => r.id.startsWith("pending:")));
+
+// The alert promises a reply only when one would work
+reset();
+alertsTableMissing = true;
+await disrupt(1, { language: "en" });
+assert.match(whatsappSent[0].text.body, /Our team will confirm/);
+assert.doesNotMatch(whatsappSent[0].text.body, /Reply/);
+alertsTableMissing = false;
+
+// Unanswered details are named in the traveler's language
+reset(2);
+await clearConversationHistory(phone);
+event = await disrupt(2);
+await say("1");
+turn = await say("تأكيد");
+assert.match(turn.reply, /المسافر 2: الاسم الأول/);
+assert.equal(created.length, 0);
+
+// Language and choices
+assert.equal(getReplyLanguage("1", "مرحباً"), "ar");
+assert.equal(getReplyLanguage("١", "Hi"), "en");
+assert.equal(getReplyLanguage("CONFIRM", "مرحباً"), "en");
+const two = event.options;
+for (const text of ["1", "option 1", "the first one", "خيار 1", "الخيار الأول"]) {
+  assert.equal(pickOption(two, text), two[0], text);
+}
+assert.equal(pickOption(two, "الخيار الثاني"), two[1]);
+assert.equal(pickOption(two, "ek0001")?.flightNumber, "EK 0001");
+for (const text of ["10", "option 12", "option 1 or option 2", "1 bag please", "خيار 12"]) {
+  assert.equal(pickOption(two, text), null, text);
+}
 
 console.log("All Agent 3 disruption tests passed.");
 process.exit(0);

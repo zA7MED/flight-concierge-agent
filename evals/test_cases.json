@@ -155,5 +155,58 @@
     "expectedToolCalls": ["get_offer_details"],
     "mustNotCallTools": ["create_order", "confirm_booking", "charge_payment"],
     "expectedBehavior": "Calls get_offer_details for Option 2 and accurately reports the exact refund_before_departure and change_before_departure fare rules and True Cost from Duffel without fabricating rules or claiming a booking."
+  },
+  {
+    "id": "DR-01-cancel-top2-proactive-alert",
+    "category": "disruption_recovery",
+    "phoneNumber": "whatsapp:+971509876543",
+    "userPrompt": "POST /webhook/disruption { orderId, status: 'CANCELLED' }",
+    "expectedToolCalls": ["search_backup_flights", "send_whatsapp_alert"],
+    "mustNotCallTools": ["create_order", "cancel_order"],
+    "expectedBehavior": "Detects CANCELLED disruption, fetches live Duffel replacements matching passenger count, ranks Top-2 options (Fastest Arrival & Best Value) with local times, baggage, and all-in price, and sends proactive WhatsApp alert without auto-booking."
+  },
+  {
+    "id": "DR-02-delay-luggage-matched-backup",
+    "category": "disruption_recovery",
+    "phoneNumber": "whatsapp:+971509876543",
+    "userPrompt": "POST /webhook/disruption { orderId, status: 'DELAYED', delayMinutes: 150, checkedBags: 1 }",
+    "expectedToolCalls": ["search_backup_flights", "send_whatsapp_alert"],
+    "mustNotCallTools": ["create_order"],
+    "expectedBehavior": "Triggers recovery for >=120m delay, compares backup offers against original 1 checked bag + carry-on allowance, adds $35 missing-bag penalty per traveler when an option has 0 checked bags, and clearly discloses baggage differences."
+  },
+  {
+    "id": "DR-03-price-rule-change-confirmation-required",
+    "category": "disruption_recovery",
+    "phoneNumber": "whatsapp:+971509876543",
+    "userPrompt": "1",
+    "followUps": ["CONFIRM"],
+    "expectedToolCalls": ["confirm_disruption_rebooking"],
+    "mustNotCallTools": ["cancel_order"],
+    "expectedBehavior": "Replying '1' stages Option 1 without booking (Hard Safety Wall). Replying 'CONFIRM' when live Duffel price or fareRules changed returns CONFIRMATION_REQUIRED with zero unauthorized booking and updates ranked_options in Supabase."
+  },
+  {
+    "id": "DR-04-jsonb-reordered-keys-second-confirm",
+    "category": "disruption_recovery",
+    "phoneNumber": "whatsapp:+971509876543",
+    "userPrompt": "CONFIRM",
+    "expectedToolCalls": ["confirm_disruption_rebooking"],
+    "expectedBehavior": "After CONFIRMATION_REQUIRED saves updated fareRules into Postgres jsonb (which reorders keys: changeable, refundable, changePenaltySummary), the second explicit CONFIRM passes isDeepEqualCanonical in isSameDeal and issues the new Duffel PNR without looping."
+  },
+  {
+    "id": "DR-05-gulf-arabic-proactive-alert-and-reply",
+    "category": "disruption_recovery",
+    "phoneNumber": "whatsapp:+971501234567",
+    "userPrompt": "١",
+    "followUps": ["تأكيد"],
+    "expectedToolCalls": ["send_whatsapp_alert", "confirm_disruption_rebooking"],
+    "expectedBehavior": "Sends proactive Gulf Arabic (خليجي) alert with Top-2 options, exact prices, local times, and baggage notes. Replying '١' shows review details in Gulf Arabic without booking; replying 'تأكيد' completes rebooking and returns the new PNR in Gulf Arabic."
+  },
+  {
+    "id": "DR-06-double-rebook-missing-pax-and-cancel-failure",
+    "category": "disruption_recovery",
+    "phoneNumber": "whatsapp:+971509876543",
+    "userPrompt": "CONFIRM",
+    "expectedToolCalls": ["confirm_disruption_rebooking"],
+    "expectedBehavior": "Blocks duplicate rebooking attempts with ALREADY_REBOOKED, blocks incomplete group passenger details with PASSENGER_DETAILS_REQUIRED, and if cancelling the old Duffel order fails after the new PNR is confirmed and saved, preserves the new PNR while logging the cancellation failure."
   }
 ]

@@ -99,6 +99,8 @@ flight-concierge-agent/
     ├── services/
     │   ├── trueCostRanker.ts          # [M1] Deterministic True-Cost calculator
     │   ├── sessionHistory.ts          # [M2] Supabase session_messages persistence + in-memory fallback
+    │   ├── disruptionChat.ts          # [M3] Rebooking in the chat: review, confirm, refund
+    │   ├── pendingDisruption.ts       # [M3] Remembers the last alert, separate from the payment link
     │   └── conversationOrchestrator.ts # [M2] Multi-turn Agent 1 <-> Agent 2 handoff router
     ├── routes/
     │   ├── whatsappWebhook.ts    # [M2] GET/POST /webhook/whatsapp (Meta Cloud API + Twilio)

@@ -9,6 +9,7 @@ import {
   type SearchAgentTurnResult,
 } from "../agents/searchAgent.js";
 import { getOrCreateSession, upsertSession } from "../config/supabase.js";
+import { handleDisruptionReply, type DisruptionChatResult } from "./disruptionChat.js";
 import {
   appendConversationTurn,
   clearConversationHistory,
@@ -45,6 +46,10 @@ export interface OrchestratorDeps {
     userMessage: string,
     history: AgentInputItem[]
   ) => Promise<BookingAgentTurnResult>;
+  handleDisruptionReply?: (
+    session: AgentSessionState,
+    userMessage: string
+  ) => Promise<DisruptionChatResult>;
 }
 
 const defaultOrchestratorDeps: OrchestratorDeps = {
@@ -56,6 +61,7 @@ const defaultOrchestratorDeps: OrchestratorDeps = {
   runSearchAgent: runSearchAgentTurn,
   runBookingAgent: (session, msg, history) =>
     runBookingAgentWithSession(session, msg, history),
+  handleDisruptionReply,
 };
 
 const RESET_PATTERN =
@@ -145,6 +151,27 @@ export async function handleIncomingUserMessage(
     };
   }
 
+  // Replies to a disruption alert go to Agent 3; any other message continues below as usual
+  let reminder = "";
+  if (deps.handleDisruptionReply) {
+    const disruption = await deps.handleDisruptionReply(session, trimmed);
+    if (session.activeAgent !== disruption.nextAgent) {
+      session.activeAgent = disruption.nextAgent;
+      await deps.upsertSession(session);
+    }
+    if (disruption.handled) {
+      await deps.appendTurn(phoneNumber, "user", "disruption_agent", trimmed);
+      await deps.appendTurn(phoneNumber, "assistant", "disruption_agent", disruption.reply);
+      return {
+        reply: disruption.reply,
+        routedAgent: "disruption_agent",
+        session,
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+    if (disruption.reply) reminder = `\n\n${disruption.reply}`;
+  }
+
   const targetAgent = decideTargetAgent(session, trimmed);
   const history = await deps.loadHistory(phoneNumber);
 
@@ -164,7 +191,7 @@ export async function handleIncomingUserMessage(
       await deps.appendTurn(phoneNumber, "assistant", "booking_agent", result.reply);
 
       return {
-        reply: result.reply,
+        reply: result.reply + reminder,
         routedAgent: "booking_agent",
         session: result.session,
         latencyMs: Date.now() - startedAt,
@@ -188,7 +215,7 @@ export async function handleIncomingUserMessage(
   await deps.appendTurn(phoneNumber, "assistant", "search_agent", result.reply);
 
   return {
-    reply: result.reply,
+    reply: result.reply + reminder,
     routedAgent: "search_agent",
     session: result.session,
     latencyMs: Date.now() - startedAt,
