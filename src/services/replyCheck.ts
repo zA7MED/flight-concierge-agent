@@ -1,5 +1,5 @@
 // src/services/replyCheck.ts
-import type { RankedFlight, SupportedLanguage } from "../types.js";
+import type { RankedFlight } from "../types.js";
 
 /**
  * Converts Arabic digits and separators to plain ones, e.g. "١٬٢٣٤٫٥" -> "1234.5".
@@ -41,32 +41,4 @@ export function findWrongTimes(
     allowed.add(`${Math.floor(leg.durationMinutes / 60)}:${minutes}`);
   }
   return findTimes(reply).filter((time) => !allowed.has(time));
-}
-
-/**
- * Writes the options, or the selected flight, directly from flight data without the model.
- */
-export function formatFlightSummary(
-  flights: RankedFlight[],
-  language: SupportedLanguage,
-  isSelected: boolean
-): string {
-  const ar = language === "ar";
-  const blocks = flights.map((flight) => {
-    const { trueCost } = flight;
-    const legs = getLegs(flight).map(
-      (leg) =>
-        `• ${leg.flightNumber} ${leg.originIata} - ${leg.destinationIata} | ${leg.departureTime.slice(0, 16).replace("T", " ")} - ${leg.arrivalTime.slice(0, 16).replace("T", " ")}`
-    );
-    const estimate = trueCost.bagFeeEstimated ? (ar ? " (تقديري)" : " (estimate)") : "";
-    return [
-      `*${ar ? "الخيار" : "Option"} ${flight.rank}* - ${flight.airlineName}`,
-      ...legs,
-      `• ${ar ? "الإجمالي" : "Total"}: *${trueCost.totalTrueCost} ${trueCost.currency}*${estimate}`,
-    ].join("\n");
-  });
-  const nextStep = isSelected
-    ? ar ? "الخطوة التالية: مراجعة الحجز وتأكيده." : "Next step: review and confirm the booking."
-    : ar ? "للمتابعة، أرسل 1 أو 2." : "Reply 1 or 2 to continue.";
-  return [...blocks, nextStep].join("\n\n");
 }

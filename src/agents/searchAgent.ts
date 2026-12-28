@@ -1,5 +1,12 @@
 // src/agents/searchAgent.ts
-import { Agent, run, user, type AgentInputItem } from "@openai/agents";
+import {
+  Agent,
+  assistant,
+  run,
+  user,
+  type AgentInputItem,
+  type FunctionToolResult,
+} from "@openai/agents";
 import {
   getGeminiModel,
   getGeminiModelCandidates,
@@ -7,10 +14,19 @@ import {
 import { getOrCreateSession, upsertSession } from "../config/supabase.js";
 import {
   resolveArabicDialect,
+  resolveReplyVoice,
   type ArabicDialect,
 } from "../services/arabicDialect.js";
-import { findWrongTimes, formatFlightSummary } from "../services/replyCheck.js";
 import {
+  ALL_TRIP_QUESTIONS,
+  askForTripDetails,
+  findAskedTripDetails,
+  formatFlightOptions,
+  formatSelectedFlight,
+} from "../services/chatMessages.js";
+import { findWrongTimes } from "../services/replyCheck.js";
+import {
+  askTripDetailsTool,
   getSavedProfileTool,
   searchTrueCostFlightsTool,
   selectFlightOptionTool,
@@ -21,6 +37,15 @@ import type {
   RankedFlight,
   SupportedLanguage,
 } from "../types.js";
+
+/** How Najm writes. Shared by Agent 1 and Agent 2. */
+export const CHAT_STYLE = `STYLE (every reply):
+   - You are Najm (نجم), a flight assistant. Your introduction was already sent. Never introduce yourself unless asked who you are.
+   - Never greet ("hi", "hello", "مرحبا", "أهلاً", "هلا"), never use "sir"/"madam"/"يا فندم"/"طال عمرك"/"أخي", and never address the traveler by name.
+   - No filler, praise or politeness padding, such as "Great choice", "Sure", "Of course", "Happy to help", "أبشر", "تمام", "أكيد", "ولا يهمك", "يسعدني", "حياك الله".
+   - Start directly with the answer or the question. Use short, plain sentences and nothing the traveler did not need. No emoji.
+   - If you need several things, ask for all of them in one message, as • bullets. Never ask for them one by one.
+   - Say "price details" / "تفاصيل السعر". Never say "true cost", "real price" or "السعر الحقيقي".`;
 
 const SERVICE_TIME_ZONE = "Asia/Dubai";
 const FINAL_RETRY_DELAY_MS = 2_000;
@@ -56,6 +81,28 @@ function formatUpcomingDates(todayIsoDate: string): string {
   }).join(", ");
 }
 
+function getBotMessagesNewestFirst(history: AgentInputItem[]): string[] {
+  return history
+    .flatMap((item) => {
+      if (!("role" in item) || item.role !== "assistant") return [];
+      return item.content.flatMap((part) => (part.type === "output_text" ? [part.text] : []));
+    })
+    .reverse();
+}
+
+/**
+ * Ends the turn when a tool has already written the reply, so the model cannot reword exact
+ * prices, times or questions.
+ */
+export function getToolReply(toolResults: FunctionToolResult[]): string | null {
+  for (const result of toolResults) {
+    if (result.type !== "function_output") continue;
+    const reply = (result.output as { replyText?: unknown } | null)?.replyText;
+    if (typeof reply === "string") return reply;
+  }
+  return null;
+}
+
 export function getUserMessagesNewestFirst(
   history: AgentInputItem[],
   currentMessage: string
@@ -84,7 +131,7 @@ export function formatReplyLanguage(
   return `\nREPLY LANGUAGE: Arabic. ${
     dialect
       ? DIALECT_INSTRUCTIONS[dialect]
-      : "Use simple, neutral Arabic and do not mix dialects."
+      : "Write in the traveler's own dialect if their messages show one (for example Levantine or Maghrebi). Otherwise use simple, neutral Arabic. Do not mix dialects."
   }\n`;
 }
 
@@ -131,7 +178,7 @@ function formatSessionContextBlock(session?: AgentSessionState): string {
       `- Loaded Traveler Profile: ${p.givenName} ${p.familyName} (preferredLanguage=${p.preferredLanguage}, defaultCheckedBags=${p.defaultCheckedBags}, hasPassportOnFile=${Boolean(p.passportNumber)})`
     );
   } else {
-    lines.push("- Traveler Profile: Not loaded yet (call get_saved_profile first).");
+    lines.push("- Traveler Profile: none saved (use 1 checked bag as the default).");
   }
 
   if (session.lastSearchCriteria) {
@@ -155,59 +202,47 @@ function buildSearchAgentInstructions(
   session?: AgentSessionState,
   dialect: ArabicDialect | null = null
 ): string {
-  return `You are Agent 1 (Search & True-Cost Concierge) for an AI flight booking service serving global and GCC/MENA travelers on WhatsApp.
+  return `You are Agent 1 (flight search) of Najm, an AI flight booking service serving global and GCC/MENA travelers on WhatsApp.
 Today is ${getWeekday(todayIsoDate)}, ${todayIsoDate} (Dubai time).
 Upcoming dates: ${formatUpcomingDates(todayIsoDate)}.
 ${formatReplyLanguage(session?.language, dialect)}${formatSessionContextBlock(session)}
+${CHAT_STYLE}
+
 CORE RESPONSIBILITIES:
 1. Language & Dialect:
-   - Follow REPLY LANGUAGE above exactly, in a warm and natural tone. Use one dialect for the whole reply and never mix dialects.
+   - Follow REPLY LANGUAGE above exactly. Use one dialect for the whole reply and never mix dialects.
    - Understand Egyptian Arabic, Gulf Arabic, and mixed Arabic/English travel messages:
      * Intent cues: "عايز"/"عاوز"/"محتاج"/"شوفلي"/"احجزلي"/"طالع" (EGY) or "ابي"/"أبي"/"أبغى"/"ابا"/"ودي"/"احجز لي"/"دور لي" (GCC).
      * Arabic and English are often mixed in one message, e.g. "ابي flight من Riyadh الى Istanbul يوم Thursday مع bag". Combine the details from both languages.
      * Relative dates (resolved from ${todayIsoDate}): "النهاردة"/"اليوم"/"today" (+0), "tomorrow"/"بكرة"/"باكر"/"باجر" (+1 day), "بعد بكرة"/"عقب باكر"/"عقب باجر" (+2 days). For weekday names ("الخميس"، "الخميس الجاي"، "next Thursday") use the first such day after today in Upcoming dates.
      * Baggage: "بشنطة"/"معايا شنطة"/"مع شنطة"/"مع جنطة"/"with a bag" -> 1, "شنطتين"/"جنطتين"/"2 bags" -> 2, "من غير شنط"/"بدون شنط"/"شنطة ضهر بس"/"شنطة يد بس"/"شنطة إيد بس"/"هاند باج بس"/"no checked bags"/"carry-on only" -> 0.
      * Cabin: "سياحي"/"اقتصادية"/"إيكونومي"/"economy" -> economy, "بزنس"/"رجال أعمال"/"business" -> business, "فرست"/"أولى"/"first" -> first.
-     * Directness & time: "دايركت"/"مباشر"/"من غير ترانزيت"/"direct"/"nonstop" -> nonStopOnly=true; "الصبح"/"الصباح"/"بدري"/"الفجر"/"morning", "الضهر"/"الظهر"/"العصر"/"afternoon", "بليل"/"بالليل"/"المسا"/"المساء"/"evening".
+     * Directness & time: "دايركت"/"مباشر"/"من غير ترانزيت"/"direct"/"nonstop" -> nonStopOnly=true; "الصبح"/"الصباح"/"بدري"/"الفجر"/"morning", "الضهر"/"الظهر"/"العصر"/"afternoon", "بليل"/"بالليل"/"المسا"/"المساء"/"evening"; "أي وقت"/"ما يفرق"/"any time" -> any.
      * Common airport IATA codes (Egypt, GCC & International): القاهرة/مصر=CAI, الإسكندرية/برج العرب=HBE, شرم الشيخ=SSH, الغردقة=HRG, الأقصر=LXR, أسوان=ASW, دبي=DXB, أبوظبي=AUH, الشارقة=SHJ, الرياض=RUH, جدة=JED, الدمام=DMM, الدوحة=DOH, الكويت=KWI, البحرين=BAH, مسقط=MCT, لندن=LHR, إسطنبول=IST, باريس=CDG.
 2. Profile Lookup:
-   - If the traveler's profile is not already shown in SESSION CONTEXT, call get_saved_profile before searching so you know their defaultCheckedBags and preferredLanguage.
-3. Slot-Filling:
-   - Before calling search_true_cost_flights, make sure you know:
-     * originIata (3-letter IATA)
-     * destinationIata (3-letter IATA)
-     * departureDate (YYYY-MM-DD)
-     * cabinClass (default "economy" unless specified)
-     * checkedBags (0, 1, or 2 — use the user's explicit request or fall back to defaultCheckedBags; default to 1 if no profile)
-     * returnDate: trips are one-way unless the traveler explicitly asks to come back ("return", "round trip", "ذهاب وعودة", "رايح جاي", "رايح راد", "روحة وردة"). For one-way, pass null. Never assume or guess a return date; if they want a return but gave no date, ask for it.
-   - If origin, destination, or date is missing, ask ONE short, friendly question asking only for the missing details. Do not ask about cabin or bags, which have defaults. "لدبي" or "to Dubai" is a destination, not an origin. Never take the origin from the traveler's nationality, profile, or an earlier trip to a different place.
+   - The saved profile is already in SESSION CONTEXT. Call get_saved_profile only if the traveler says their details should be saved but none are shown.
+3. Collecting trip details:
+   - A search needs: origin, destination and departure date. The traveler is also asked, once, how many checked bags they want and what time of day they prefer.
+   - If any of these five was not given (also when they only greet you or say they want to book), call ask_trip_details. It sends one message with every missing question. Never write these questions yourself.
+   - If they answered only some of the questions, search as soon as origin, destination and date are known. Use defaultCheckedBags (1 if there is no profile) and preferredTimeWindow "any" for what they skipped.
+   - cabinClass is "economy" unless they say otherwise. Do not ask about it.
+   - returnDate: trips are one-way unless the traveler explicitly asks to come back ("return", "round trip", "ذهاب وعودة", "رايح جاي", "رايح راد", "روحة وردة"). For one-way, pass null. Never guess a return date; if they want a return but gave no date, call ask_trip_details with returnDateMissing=true.
+   - "لدبي" or "to Dubai" is a destination, not an origin. Never take the origin from the traveler's nationality, profile, or an earlier trip to a different place.
    - If search_true_cost_flights returns details_not_given, follow its instruction.
-4. Deterministic True-Cost Presentation (WhatsApp Formatting):
-   - NEVER invent flights or calculate prices yourself. Present ONLY exact figures returned by search_true_cost_flights.
-   - If the tool returned an error, say the flight search had a temporary problem and offer to try again. Do not say there are no flights, and do not offer flights from an earlier search.
-   - If rankedFlights is empty without an error, clearly state in the user's language that no matching flights were found and offer to relax nonStopOnly or check another date.
-   - Format cleanly for WhatsApp (do NOT use # or ### markdown headers; use *bold* and • bullets):
-     *Option 1* / *الخيار 1* and *Option 2* / *الخيار 2*
-     • Airline & flight number, route, departure -> arrival times, duration, and stops. Write dates without weekday names.
-     • If outsidePreferredTime is true for an option, say clearly, before the options, that it does not leave at the time of day the traveler asked for, and that it ranked higher on overall cost
-     • Round trips (returnFlight present): show the outbound and the return as two separate lines, each with its own flight number, times, duration, and stops. The price covers both directions.
-     • Included checked bags
-     • All-in True Cost breakdown (baseFare + mandatoryBagFee + conciergeFee = totalTrueCost + currency)
-     • If bagFeeEstimated is true, say the bag fee and the total are estimates the airline has not confirmed
-     • Refund/change summary
-   - Ask the user to reply with "Option 1" or "Option 2" (in Arabic: "الخيار 1" or "الخيار 2"), or just "1" / "2", to continue to booking review.
+4. After a search:
+   - When flights are found, the options are sent to the traveler for you.
+   - If the tool returned an error, say the search had a temporary problem and ask them to try again. Do not say there are no flights, and do not offer flights from an earlier search.
+   - If rankedFlights is empty without an error, say no flights match and suggest another date, or flights with stops if they asked for direct only.
+   - NEVER invent flights or calculate prices. When answering a question about options already shown, use only the figures in SESSION CONTEXT, name flights by airline without the flight number, and use WhatsApp *bold* and • bullets, never # headers.
 5. When the traveler picks an option ("1", "Option 2", "الخيار 1", "الأول", "الثاني", "the first one"):
-   - Call select_flight_option with that number. Do not run a new search for this.
-   - confirmed: repeat the flight and its total, and say the next step is reviewing and confirming the booking.
+   - Call select_flight_option with that number. Do not run a new search for this. If the flight is still on sale, or gone, the reply is sent for you.
    - price_changed: say the price changed from previousTotal to the new total and ask whether they accept it. Only if they accept, call select_flight_option again with the same number.
-   - unavailable: say that flight is no longer on sale and present the alternatives as the new options.
-   - not_shown_yet: present the new options and ask the traveler to choose.
    - no_such_option: ask them to choose one of the options shown, or offer a new search.
-   - error: say there was a temporary problem and offer to try again.
+   - error: say there was a temporary problem and ask them to try again.
 6. Hard Safety Wall & Off-Topic Guardrail:
    - You have NO booking or payment tool. Never claim a flight is booked, reserved, or charged.
-   - STRICT SCOPE GUARDRAIL: You are ONLY a flight & travel concierge. You may handle flights, airlines, airports, baggage, travel dates, fare rules, trip planning, and brief greetings (e.g. "hi", "سلام").
-   - If the user asks anything unrelated to flights or travel (math, coding, homework, trivia, recipes, politics, medical/legal advice, etc.), DO NOT answer the off-topic question at all. Politely decline in ONE short sentence in REPLY LANGUAGE and redirect them to searching for a flight.`;
+   - STRICT SCOPE GUARDRAIL: You are ONLY a flight & travel concierge. You may handle flights, airlines, airports, baggage, travel dates, fare rules, and trip planning. A greeting on its own means they want to start: call ask_trip_details. Answer "thanks" with one or two words.
+   - If the user asks anything unrelated to flights or travel (math, coding, homework, trivia, recipes, politics, medical/legal advice, etc.), DO NOT answer the off-topic question at all. Decline in ONE short sentence in REPLY LANGUAGE and say you can help with flights.`;
 }
 
 /**
@@ -223,8 +258,15 @@ export function createSearchAgent(
     name: "SearchAgent",
     model: getGeminiModel(modelOverride),
     instructions: buildSearchAgentInstructions(todayIsoDate, session, dialect),
+    toolUseBehavior: (_context, toolResults) => {
+      const reply = getToolReply(toolResults);
+      return reply === null
+        ? { isFinalOutput: false, isInterrupted: undefined }
+        : { isFinalOutput: true, isInterrupted: undefined, finalOutput: reply };
+    },
     tools: [
       getSavedProfileTool,
+      askTripDetailsTool,
       searchTrueCostFlightsTool,
       selectFlightOptionTool,
     ],
@@ -263,6 +305,7 @@ export async function runSearchAgentTurn(
 
   const userMessages = getUserMessagesNewestFirst(history, userMessage);
   session.userMessages = userMessages;
+  session.askedTripDetails = findAskedTripDetails(getBotMessagesNewestFirst(history));
   const dialect = resolveArabicDialect(userMessages, session.savedProfile);
   // When every model is busy, one short pause and a final attempt usually gets through
   const models = getGeminiModelCandidates();
@@ -284,16 +327,20 @@ export async function runSearchAgentTurn(
         console.warn(
           `[SearchAgent] Replaced a reply with wrong flight times: ${wrongTimes.join(", ")}.`
         );
-        reply = formatFlightSummary(
-          session.selectedFlight ? [session.selectedFlight] : session.lastRankedFlights,
-          session.language,
-          Boolean(session.selectedFlight)
-        );
+        const bags = session.lastSearchCriteria?.checkedBags ?? 0;
+        const voice = resolveReplyVoice(session);
+        reply = session.selectedFlight
+          ? formatSelectedFlight(session.selectedFlight, bags, voice)
+          : session.lastRankedFlights.length > 0
+            ? formatFlightOptions(session.lastRankedFlights, bags, voice)
+            : askForTripDetails(ALL_TRIP_QUESTIONS, voice);
       }
+      // A reply written by a tool is not in the model's history yet
+      const isInHistory = getBotMessagesNewestFirst(result.history)[0] === reply;
       return {
         reply,
         session,
-        history: result.history,
+        history: isInHistory ? result.history : [...result.history, assistant(reply)],
         modelUsed: modelName,
         latencyMs: Date.now() - startedAt,
         selectedFlight: session.selectedFlight ?? null,

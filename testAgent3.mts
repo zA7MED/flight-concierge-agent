@@ -256,9 +256,9 @@ assert.deepEqual(event.whatsappAlert, { sent: true, repeat: false, reason: null 
 assert.equal(whatsappSent.length, 1);
 assert.equal(whatsappSent[0].to, "971500000001");
 assert.equal(whatsappSent[0].text.body, event.aiAlert);
-assert.match(event.aiAlert!, /ما راح نحجز أي شيء قبل موافقتك/);
+assert.match(event.aiAlert!, /لن نحجز أي شيء قبل موافقتك/);
 for (const [i, option] of event.options.entries()) {
-  assert.ok(event.aiAlert!.split(`*${i + 1}. `)[1].split("\n")[0].includes(option.flightNumber));
+  assert.ok(event.aiAlert!.split(`*${i + 1}. `)[1].split("\n")[0].includes(option.airline));
 }
 assert.equal(created.length, 0);
 assert.ok(tables.disruption_events[0].logs.some((l: string) => l.includes("Alert sent")));
@@ -266,7 +266,7 @@ assert.ok(tables.disruption_events[0].logs.some((l: string) => l.includes("Alert
 reset();
 let other = await disrupt(1, { language: "en" });
 assert.match(other.aiAlert!, /Nothing is booked until you confirm/);
-assert.match(other.aiAlert!, /LH 0631[\s\S]*Checked bags: 0 \(1 fewer than you booked\)/);
+assert.match(other.aiAlert!, /Checked bags: 0 \(1 fewer than you booked\)/);
 
 // No replacement flights: the traveler is still told
 reset();
@@ -684,7 +684,7 @@ await startChat({ language: "en" });
 await say(numberOf("off_a"));
 inventory[1] = makeOffer("off_other", "EK0007", `${DAY}T14:00`, "100.00");
 turn = await say("yes");
-assert.match(turn.reply, /EK 0001 is no longer available[\s\S]*EK 0007/);
+assert.match(turn.reply, /EK 0001 is no longer available[\s\S]*Test Air/);
 await say("yes");
 assert.equal(created.length, 0);
 
@@ -693,8 +693,8 @@ await startChat({ language: "en" });
 await say(numberOf("off_a"));
 turn = await say("What is the weather like in London?");
 assert.equal(turn.routedAgent, "search_agent");
-assert.match(turn.reply, /^SEARCH\n\n.*Reply \*replacements\*/);
-assert.equal((await say("yes")).reply, "SEARCH");
+assert.match(turn.reply, /SEARCH\n\n.*Reply \*replacements\*/);
+assert.match((await say("yes")).reply, /SEARCH$/);
 assert.equal(created.length, 0, "A yes to another agent must not book the replacement");
 turn = await say("show my replacements");
 assert.match(turn.reply, /\*1\.\*[\s\S]*\*2\.\*/);

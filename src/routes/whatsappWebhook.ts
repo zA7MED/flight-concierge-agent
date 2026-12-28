@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from "express";
 import {
   extractMetaInboundMessages,
   isMetaWhatsAppConfigured,
+  showMetaTyping,
   trySendMetaWhatsAppMessage,
   validateMetaWebhookSignature,
   verifyMetaWebhookChallenge,
@@ -20,12 +21,16 @@ import {
   handleIncomingUserMessage,
   type OrchestratorResult,
 } from "../services/conversationOrchestrator.js";
+import { createMessageInbox, type MessageInbox } from "../services/messageInbox.js";
 
 export interface WhatsAppWebhookDeps {
   handleMessage: (
     phoneNumber: string,
-    message: string
+    message: string,
+    isOutdated?: () => Promise<boolean>
   ) => Promise<OrchestratorResult>;
+  inbox: MessageInbox;
+  showTyping?: (messageId: string) => Promise<void>;
   sendOutbound: (to: string, body: string) => Promise<SendWhatsAppResult>;
   sendMetaOutbound?: (to: string, body: string) => Promise<SendWhatsAppResult>;
   validateRequest: (req: Request) => boolean;
@@ -38,7 +43,10 @@ export interface WhatsAppWebhookDeps {
 }
 
 const defaultDeps: WhatsAppWebhookDeps = {
-  handleMessage: handleIncomingUserMessage,
+  handleMessage: (phoneNumber, message, isOutdated) =>
+    handleIncomingUserMessage(phoneNumber, message, undefined, isOutdated),
+  inbox: createMessageInbox(),
+  showTyping: showMetaTyping,
   sendOutbound: trySendWhatsAppMessage,
   sendMetaOutbound: trySendMetaWhatsAppMessage,
   validateRequest: validateTwilioWebhookRequest,
@@ -49,6 +57,7 @@ const defaultDeps: WhatsAppWebhookDeps = {
 };
 
 const MESSAGE_DEDUP_TTL_MS = 5 * 60 * 1000;
+const TYPING_REFRESH_MS = 20_000; // WhatsApp hides "typing…" after 25 seconds
 
 function maskPhone(phone: string): string {
   if (phone.length <= 6) return "***";
@@ -103,8 +112,8 @@ function buildFallbackErrorReply(userBody: string): string {
 function buildVoiceNoteUnsupportedReply(userBody: string): string {
   const isArabic = /[\u0600-\u06FF]/.test(userBody);
   return isArabic
-    ? "مرحباً! في النسخة التجريبية الحالية ندعم الرسائل النصية فقط (بالعربية أو الإنجليزية). اكتب لي وجهتك وتاريخ السفر وسأساعدك فوراً ✈️"
-    : "Hi! Our Round 1 prototype supports text messages only (English & Arabic). Please text me your route and travel date and I'll find the best flights right away ✈️";
+    ? "أقرأ الرسائل النصية فقط حالياً. اكتب طلبك من فضلك."
+    : "I can read text messages only for now. Please type your request.\n\nأقرأ الرسائل النصية فقط حالياً. اكتب طلبك من فضلك.";
 }
 
 function isMetaWebhookPayload(body: unknown): boolean {
@@ -212,6 +221,18 @@ export function createWhatsAppWebhookRouter(
       const processAllMetaMessages = async () => {
         await Promise.all(
           uniqueMessages.map(async (msg) => {
+            if (!(await deps.inbox.markReceived(msg.messageId))) {
+              console.info(
+                `[WhatsAppWebhook] Skipping resent Meta messageId=${msg.messageId}`
+              );
+              return;
+            }
+
+            void deps.showTyping?.(msg.messageId);
+            const typingTimer = setInterval(
+              () => void deps.showTyping?.(msg.messageId),
+              TYPING_REFRESH_MS
+            );
             try {
               if (msg.type !== "text" || !msg.textBody) {
                 const reply = buildVoiceNoteUnsupportedReply("");
@@ -222,17 +243,23 @@ export function createWhatsAppWebhookRouter(
               console.info(
                 `[WhatsAppWebhook] Meta processing id=${msg.messageId} from=${maskPhone(msg.from)} chars=${msg.textBody.length}`
               );
-              const result = await deps.handleMessage(msg.from, msg.textBody);
-              const delivery = await sendMetaReply(msg.from, result.reply);
-              console.info(
-                `[WhatsAppWebhook] Meta completed id=${msg.messageId} agent=${result.routedAgent} totalLatencyMs=${Date.now() - receivedAt} delivered=${delivery.sent}`
-              );
+              await deps.inbox.answerOnce(msg.from, msg.textBody, async (text, isOutdated) => {
+                const result = await deps.handleMessage(msg.from, text, isOutdated);
+                if (result.outdated) return false;
+                const delivery = await sendMetaReply(msg.from, result.reply);
+                console.info(
+                  `[WhatsAppWebhook] Meta completed id=${msg.messageId} agent=${result.routedAgent} totalLatencyMs=${Date.now() - receivedAt} delivered=${delivery.sent}`
+                );
+                return true;
+              });
             } catch (err) {
               const errMsg = err instanceof Error ? err.message : String(err);
               console.error(
                 `[WhatsAppWebhook] Meta processing failed id=${msg.messageId}: ${errMsg}`
               );
               await sendMetaReply(msg.from, buildFallbackErrorReply(msg.textBody));
+            } finally {
+              clearInterval(typingTimer);
             }
           })
         );

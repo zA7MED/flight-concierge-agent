@@ -93,11 +93,13 @@ flight-concierge-agent/
     │   ├── bookingAgent.ts       # [M2] Agent 2: Fare rules, safety wall & checkout link generation
     │   └── disruptionAgent.ts    # [M3] Agent 3: Proactive delay/cancellation recovery
     ├── tools/
-    │   ├── searchTools.ts        # [M1] get_saved_profile, search_true_cost_flights
+    │   ├── searchTools.ts        # [M1] get_saved_profile, ask_trip_details, search_true_cost_flights
     │   ├── bookingTools.ts       # [M2] get_offer_details, create_checkout_link, save_traveler_details, return_to_search
     │   └── disruptionTools.ts    # [M3] get_order_details, search_backup_flights, send_whatsapp_alert
     ├── services/
     │   ├── trueCostRanker.ts          # [M1] Deterministic True-Cost calculator
+    │   ├── chatMessages.ts            # [M1] Najm's fixed messages in English, neutral, Gulf & Egyptian Arabic
+    │   ├── messageInbox.ts            # [M2] One reply for quick messages; ignores resent ones
     │   ├── sessionHistory.ts          # [M2] Supabase session_messages persistence + in-memory fallback
     │   ├── disruptionChat.ts          # [M3] Rebooking in the chat: review, confirm, refund
     │   ├── pendingDisruption.ts       # [M3] Remembers the last alert, separate from the payment link
@@ -187,7 +189,7 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 | Member | Agent Owned | Code & Integrations Owned | Evals, Product & Pitch Share | 
 | ----- | ----- | ----- | ----- | 
 | **Ahmed**  *(Search & Data Lead)* | **Agent 1 (`searchAgent.ts`)**  EN & Gulf Arabic slot-filling and scannable Top-3 results | • `config/duffel.ts` & `config/supabase.ts`  • `services/trueCostRanker.ts`  • `tools/searchTools.ts` (`get_saved_profile`, `search_true_cost_flights`) | • 7 eval cases (Gulf Arabic slang & True-Cost math)  • Verifies technical architecture slides | 
-| **Shahd**  *(Booking & Safety Lead)* | **Agent 2 (`bookingAgent.ts`)**  Handoff from Agent 1, fare rule summary, missing traveler details & checkout link delivery. Asks in chat only for the details that are missing (title, full name, date of birth, email, and passport if the flight needs it), saves them, and asks the traveler to confirm them before checkout | • `routes/whatsappWebhook.ts`, `config/metaWhatsapp.ts`, `config/twilio.ts` & `config/whatsapp.ts`  • `tools/bookingTools.ts` (`get_offer_details`, `create_checkout_link`, `save_traveler_details`, `return_to_search`)  • `services/sessionHistory.ts` & `services/conversationOrchestrator.ts`  • `public/checkout.html`, `routes/checkoutRoutes.ts`, `server.ts`, `api/index.js`, `vercel.json`  • `supabase/agent2_session_history_migration.sql` & `supabase/rls_hardening_migration.sql` | • 7 eval cases (`BK-01`–`BK-07`: expired offers, missing info, EN/AR safety-wall bypass — **7/7 = 100% live Gemini pass**)  • `6/6` booking & HTTP integration test suites passing  • Records live WhatsApp booking demo clip | 
+| **Shahd**  *(Booking & Safety Lead)* | **Agent 2 (`bookingAgent.ts`)**  Handoff from Agent 1, fare rule summary, missing traveler details & checkout link delivery. Asks in chat only for the details that are missing (full name, date of birth, email, and passport if the flight needs it) in one message, works out the title from the name, saves them, and asks the traveler to confirm them before checkout | • `routes/whatsappWebhook.ts`, `config/metaWhatsapp.ts`, `config/twilio.ts` & `config/whatsapp.ts`  • `tools/bookingTools.ts` (`get_offer_details`, `create_checkout_link`, `save_traveler_details`, `return_to_search`)  • `services/sessionHistory.ts` & `services/conversationOrchestrator.ts`  • `public/checkout.html`, `routes/checkoutRoutes.ts`, `server.ts`, `api/index.js`, `vercel.json`  • `supabase/agent2_session_history_migration.sql` & `supabase/rls_hardening_migration.sql` | • 7 eval cases (`BK-01`–`BK-07`: expired offers, missing info, EN/AR safety-wall bypass — **7/7 = 100% live Gemini pass**)  • `6/6` booking & HTTP integration test suites passing  • Records live WhatsApp booking demo clip | 
 | **David**  *(Autonomy & Product Lead)* | **Agent 3 (`disruptionAgent.ts`)**  Event-driven delay evaluation & proactive bilingual alerts | • `public/simulator.html` & `routes/disruptionRoutes.ts`  • `tools/disruptionTools.ts` (`get_order_details`, `search_backup_flights`, `send_whatsapp_alert`)  • Rebook confirmation handler | • 6 eval cases (disruption & recovery flows)  • Fixes BRD unit economics, builds Figma Phase 2 iOS screens & edits 2.5-min demo video | 
 
 ### Day-by-Day Checklist per Member

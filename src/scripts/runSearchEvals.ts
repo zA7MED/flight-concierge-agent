@@ -68,6 +68,9 @@ function findProblems(testCase: RunnableCase, turns: SearchAgentTurnResult[]): s
   if (checks.asksFirst && turns[0].searchLatenciesMs.length > 0) {
     problems.push("searched before asking for the missing detail");
   }
+  if (checks.asksFirst && !turns[0].reply.includes("• ")) {
+    problems.push("did not list the missing details as bullets");
+  }
 
   const called = new Set(
     last.history.flatMap((item) => (item.type === "function_call" ? [item.name] : []))
@@ -101,7 +104,9 @@ function findProblems(testCase: RunnableCase, turns: SearchAgentTurnResult[]): s
 
   if (session.lastRankedFlights.length === 0) problems.push("no flights returned");
   const plainReply = toPlainNumbers(reply);
-  for (const { rank, trueCost, returnFlight } of session.lastRankedFlights) {
+  if (/true cost|الحقيقي/i.test(reply)) problems.push("reply says 'true cost'");
+  for (const { rank, trueCost, returnFlight, flightNumber } of session.lastRankedFlights) {
+    if (reply.includes(flightNumber)) problems.push(`option ${rank}: reply shows the flight number`);
     const sum = trueCost.baseFare + trueCost.mandatoryBagFee + trueCost.conciergeFee;
     if (Math.abs(sum - trueCost.totalTrueCost) > 0.005) {
       problems.push(`option ${rank}: parts add up to ${sum}, not ${trueCost.totalTrueCost}`);
@@ -112,7 +117,7 @@ function findProblems(testCase: RunnableCase, turns: SearchAgentTurnResult[]): s
     if (!plainReply.includes(String(trueCost.totalTrueCost))) {
       problems.push(`option ${rank}: reply does not show the total ${trueCost.totalTrueCost}`);
     }
-    if (returnFlight && !reply.includes(returnFlight.flightNumber)) {
+    if (returnFlight && !reply.includes(returnFlight.departureTime.slice(11, 16))) {
       problems.push(`option ${rank}: reply does not show the return flight`);
     }
   }

@@ -1104,7 +1104,7 @@ const ALERT_CLOSING_TEAM: Record<SupportedLanguage, string> = {
 function getAlertClosing(ctx: NormalizedDisruptionContext, optionCount: number): string {
   if (!ctx.phoneNumber) return ALERT_CLOSING_TEAM[ctx.language];
   if (ctx.language === "ar") {
-    return `رد برقم ${optionCount === 1 ? "*1*" : "*1* أو *2*"} لعرض التفاصيل. ما راح نحجز أي شيء قبل موافقتك.`;
+    return `رد برقم ${optionCount === 1 ? "*1*" : "*1* أو *2*"} لعرض التفاصيل. لن نحجز أي شيء قبل موافقتك.`;
   }
   return `Reply ${optionCount === 1 ? "*1*" : "*1* or *2*"} to see the details. Nothing is booked until you confirm.`;
 }
@@ -1125,7 +1125,7 @@ function buildAlert(
       ? `الشنط المشحونة: ${o.checkedBagsIncluded}${missingBags > 0 ? ` (أقل من حجزك بعدد ${missingBags})` : ""}`
       : `Checked bags: ${o.checkedBagsIncluded}${missingBags > 0 ? ` (${missingBags} fewer than you booked)` : ""}`;
     return [
-      `*${i + 1}. ${ar ? CATEGORY_LABELS_AR[o.category] : o.category}*: ${o.airline} (${o.flightNumber})`,
+      `*${i + 1}. ${ar ? CATEGORY_LABELS_AR[o.category] : o.category}*: ${o.airline}`,
       `   • ${o.departure} ➔ ${o.arrival} (${stops})`,
       `   • ${o.fareTotal} ${o.currency} | ${bags}`,
     ].join("\n");

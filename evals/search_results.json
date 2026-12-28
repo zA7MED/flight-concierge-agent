@@ -1,17 +1,17 @@
 {
   "summary": {
-    "ranAt": "2026-12-25T17:01:20.742Z",
+    "ranAt": "2026-12-28T20:15:08.290Z",
     "passed": 7,
     "total": 7,
     "searchLatency": {
       "samples": 7,
-      "p50Ms": 927,
-      "p95Ms": 1965
+      "p50Ms": 1211,
+      "p95Ms": 2359
     },
     "replyLatency": {
-      "samples": 8,
-      "p50Ms": 9256,
-      "p95Ms": 10498
+      "samples": 13,
+      "p50Ms": 2367,
+      "p95Ms": 4304
     }
   },
   "results": [
@@ -24,10 +24,10 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        10330
+        2367
       ],
       "searchLatenciesMs": [
-        928
+        914
       ]
     },
     {
@@ -39,11 +39,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        5864,
-        6995
+        1795,
+        1161
       ],
       "searchLatenciesMs": [
-        242
+        256
       ]
     },
     {
@@ -55,10 +55,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        9545
+        2101,
+        1777
       ],
       "searchLatenciesMs": [
-        789
+        729
       ]
     },
     {
@@ -67,13 +68,15 @@
       "passed": true,
       "problems": [],
       "models": [
-        "gemini-3.5-flash-lite"
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest"
       ],
       "turnLatenciesMs": [
-        9256
+        2041,
+        2848
       ],
       "searchLatenciesMs": [
-        1696
+        1728
       ]
     },
     {
@@ -85,10 +88,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        10498
+        2640,
+        2541
       ],
       "searchLatenciesMs": [
-        884
+        1211
       ]
     },
     {
@@ -100,10 +104,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        8023
+        4304,
+        3255
       ],
       "searchLatenciesMs": [
-        1965
+        2359
       ]
     },
     {
@@ -115,10 +120,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        10194
+        1732,
+        3099
       ],
       "searchLatenciesMs": [
-        927
+        1378
       ]
     }
   ]

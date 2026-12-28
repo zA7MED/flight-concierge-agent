@@ -244,6 +244,46 @@ export async function sendMetaWhatsAppMessage(
 }
 
 /**
+ * Marks a message as read and shows "typing…" in the traveler's chat. WhatsApp hides it when
+ * the reply arrives or after 25 seconds. Never throws: the reply matters more.
+ */
+export async function showMetaTyping(messageId: string): Promise<void> {
+  const accessToken = process.env.META_WHATSAPP_ACCESS_TOKEN?.trim();
+  const phoneNumberId = process.env.META_WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const version =
+    process.env.META_GRAPH_API_VERSION?.trim() || DEFAULT_GRAPH_API_VERSION;
+  if (!accessToken || !phoneNumberId) return;
+
+  try {
+    const response = await fetch(
+      `https://graph.facebook.com/${version}/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          status: "read",
+          message_id: messageId,
+          typing_indicator: { type: "text" },
+        }),
+      }
+    );
+    if (!response.ok) {
+      console.warn(
+        `[MetaWhatsApp] Typing indicator refused (${response.status}): ${(await response.text()).slice(0, 200)}`
+      );
+    }
+  } catch (err) {
+    console.warn(
+      `[MetaWhatsApp] Typing indicator failed: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
+/**
  * Non-throwing wrapper for sending Meta WhatsApp messages.
  */
 export async function trySendMetaWhatsAppMessage(

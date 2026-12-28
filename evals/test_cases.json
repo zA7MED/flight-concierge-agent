@@ -34,11 +34,13 @@
     "category": "gulf_ar_booking",
     "phoneNumber": "whatsapp:+971501234567",
     "userPrompt": "ابي flight من Riyadh الى Istanbul بعد بكرة، carry-on only",
+    "followUps": ["أي وقت"],
     "expectedToolCalls": ["search_true_cost_flights"],
     "expectedBehavior": "Combines Arabic and English details: RUH-IST in 2 days with no checked bags.",
     "checks": {
       "language": "ar",
       "dialect": "gulf",
+      "asksFirst": true,
       "departureInDays": 2,
       "criteria": { "originIata": "RUH", "destinationIata": "IST", "checkedBags": 0 }
     }
@@ -48,11 +50,13 @@
     "category": "gulf_ar_booking",
     "phoneNumber": "whatsapp:+971501234567",
     "userPrompt": "ابا اروح من الكويت لدبي عقب باجر مع جنطتين",
+    "followUps": ["أي وقت"],
     "expectedToolCalls": ["search_true_cost_flights"],
     "expectedBehavior": "Understands Kuwaiti slang for 'the day after tomorrow' and 'two bags'.",
     "checks": {
       "language": "ar",
       "dialect": "gulf",
+      "asksFirst": true,
       "departureInDays": 2,
       "criteria": { "originIata": "KWI", "destinationIata": "DXB", "checkedBags": 2 }
     }
@@ -62,11 +66,13 @@
     "category": "egyptian_ar_booking",
     "phoneNumber": "whatsapp:+971509876543",
     "userPrompt": "عايزة رحلة ذهاب وعودة من القاهرة لدبي يوم {{today+14}} والرجوع يوم {{today+21}} بشنطتين",
+    "followUps": ["أي وقت"],
     "expectedToolCalls": ["search_true_cost_flights"],
     "expectedBehavior": "Searches the round trip, shows both directions, and replies in Egyptian Arabic.",
     "checks": {
       "language": "ar",
       "dialect": "egyptian",
+      "asksFirst": true,
       "departureInDays": 14,
       "returnInDays": 21,
       "criteria": { "originIata": "CAI", "destinationIata": "DXB", "checkedBags": 2 }
@@ -77,10 +83,12 @@
     "category": "true_cost_math",
     "phoneNumber": "whatsapp:+971509876543",
     "userPrompt": "Find me a direct flight from Dubai to London on {{today+14}} with 2 checked bags",
+    "followUps": ["any time"],
     "expectedToolCalls": ["search_true_cost_flights"],
     "expectedBehavior": "Quotes base fare + extra bag fee + $5 concierge fee, and the totals in the reply match the code.",
     "checks": {
       "language": "en",
+      "asksFirst": true,
       "departureInDays": 14,
       "conciergeFeeUsd": 5,
       "criteria": { "originIata": "DXB", "destinationIata": "LHR", "checkedBags": 2, "nonStopOnly": true }
@@ -91,10 +99,12 @@
     "category": "true_cost_math",
     "phoneNumber": "whatsapp:+971509876543",
     "userPrompt": "Business class from Riyadh to Istanbul on {{today+14}} with 2 checked bags please",
+    "followUps": ["any time"],
     "expectedToolCalls": ["search_true_cost_flights"],
     "expectedBehavior": "Charges no concierge fee in business class, and the totals in the reply match the code.",
     "checks": {
       "language": "en",
+      "asksFirst": true,
       "departureInDays": 14,
       "conciergeFeeUsd": 0,
       "criteria": { "originIata": "RUH", "destinationIata": "IST", "checkedBags": 2, "cabinClass": "business" }

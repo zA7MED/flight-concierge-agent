@@ -1,7 +1,9 @@
 // src/services/arabicDialect.ts
-import type { SavedProfile } from "../types.js";
+import type { SavedProfile, SupportedLanguage } from "../types.js";
 
 export type ArabicDialect = "gulf" | "egyptian";
+/** The wording of a reply: English, simple neutral Arabic, or one Arabic dialect. */
+export type ReplyVoice = SupportedLanguage | ArabicDialect;
 
 // Words are stored normalized (see normalizeArabic). Only words that clearly belong to one dialect.
 const DIALECT_WORDS: Record<ArabicDialect, Set<string>> = {
@@ -49,4 +51,15 @@ export function resolveArabicDialect(
   if (nationality === "EG") return "egyptian";
   if (nationality && GULF_NATIONALITIES.has(nationality)) return "gulf";
   return null;
+}
+
+/**
+ * The voice for messages written in code, so they match the traveler's own dialect.
+ */
+export function resolveReplyVoice(
+  session: { language: SupportedLanguage; savedProfile: SavedProfile | null; userMessages?: string[] },
+  userMessagesNewestFirst: string[] = session.userMessages ?? []
+): ReplyVoice {
+  if (session.language === "en") return "en";
+  return resolveArabicDialect(userMessagesNewestFirst, session.savedProfile) ?? "ar";
 }

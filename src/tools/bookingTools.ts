@@ -22,12 +22,19 @@ import {
   resolveSelectedFlight,
   type SelectionResult,
 } from "../services/offerRefresh.js";
+import { resolveReplyVoice } from "../services/arabicDialect.js";
+import {
+  askForTravelerDetails,
+  askToCheckTravelerDetails,
+  formatAlternatives,
+  formatCheckoutLink,
+} from "../services/chatMessages.js";
 import {
   checkTravelerDetails,
   getMissingPassengerFields,
   type TravelerDetails,
 } from "../services/travelerDetails.js";
-import { selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
+import { getRefundFee, selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
   BookedOrder,
@@ -166,8 +173,10 @@ const defaultDeps: BookingToolDeps = {
     };
   },
   nowMs: () => Date.now(),
-  getBaseUrl: () =>
-    (process.env.BASE_URL?.trim() || "http://localhost:3000").replace(/\/+$/, ""),
+  getBaseUrl: () => {
+    const url = (process.env.BASE_URL?.trim() || "http://localhost:3000").replace(/\/+$/, "");
+    return /^https?:\/\//i.test(url) ? url : `https://${url}`;
+  },
 };
 
 /**
@@ -339,6 +348,8 @@ export interface GetOfferDetailsResult {
   } | null;
   passportRequired?: boolean;
   missingPassengerFields?: string[];
+  askTravelerText?: string; // Asks for all missing details at once
+  replyText?: string; // Sent to the traveler as it is
   message?: string;
   error?: string;
 }
@@ -360,7 +371,16 @@ export interface CreateCheckoutLinkResult {
   fareRules?: DetailedFareRules;
   flightSummary?: RankedFlight;
   safetyNotice?: string;
+  replyText?: string; // Sent to the traveler as it is
   error?: string;
+}
+
+function describeAlternatives(session: BookingAgentContext, flights: RankedFlight[]): string {
+  return formatAlternatives(
+    flights,
+    session.lastSearchCriteria?.checkedBags ?? 0,
+    resolveReplyVoice(session)
+  );
 }
 
 export async function executeGetOfferDetails(
@@ -389,10 +409,7 @@ export async function executeGetOfferDetails(
       expired: true,
       readyForCheckout: false,
       alternatives: checked.alternatives,
-      message:
-        checked.alternatives.length > 0
-          ? "That flight is no longer on sale. Do NOT create a checkout link; present the alternatives as the new options and ask which one they want."
-          : "That flight is no longer on sale and no alternatives were found. Do NOT create a checkout link; offer to search another date.",
+      replyText: describeAlternatives(session, checked.alternatives),
     };
   }
 
@@ -411,9 +428,14 @@ export async function executeGetOfferDetails(
   }
 
   const detailedFareRules = buildDetailedFareRules(selected, liveOffer);
+  const refundFee = getRefundFee(
+    liveOffer.conditions?.refund_before_departure,
+    liveOffer.total_currency
+  );
   selected.offerExpiresAt = liveOffer.expires_at;
   selected.fareRules = {
     refundable: detailedFareRules.refundable,
+    ...(refundFee ? { refundFee } : {}),
     changeable: detailedFareRules.changeable,
     changePenaltySummary: detailedFareRules.changePenaltySummary,
   };
@@ -423,6 +445,12 @@ export async function executeGetOfferDetails(
   const missingPassengerFields = getMissingPassengerFields(
     profile,
     passportRequired
+  );
+  selected.passportRequired = passportRequired;
+  await deps.upsertSession(session);
+  const askTravelerText = askForTravelerDetails(
+    missingPassengerFields,
+    resolveReplyVoice(session)
   );
 
   const requestedBags =
@@ -439,7 +467,7 @@ export async function executeGetOfferDetails(
   }
   if (missingPassengerFields.length > 0) {
     messages.push(
-      "Traveler details are incomplete. Do NOT create a checkout link yet; ask only for the missing details, then call save_traveler_details."
+      "Traveler details are incomplete. Do NOT create a checkout link yet. If the traveler wants to book, reply with askTravelerText exactly and nothing else. That list is complete. Once they answer, call save_traveler_details with null for anything not in the list; never ask for more."
     );
   }
   if (extraBagsUnavailable) {
@@ -471,6 +499,7 @@ export async function executeGetOfferDetails(
       : null,
     passportRequired,
     missingPassengerFields,
+    ...(askTravelerText ? { askTravelerText } : {}),
     ...(messages.length > 0 ? { message: messages.join(" ") } : {}),
   };
 }
@@ -522,8 +551,8 @@ export async function executeCreateCheckoutLink(
       created: false,
       expired: true,
       alternatives: checked.alternatives,
-      error:
-        "That flight is no longer on sale. Present the alternatives as the new options, or offer to search another date if there are none.",
+      replyText: describeAlternatives(session, checked.alternatives),
+      error: "That flight is no longer on sale.",
     };
   }
   if (checked.status === "price_changed") {
@@ -564,9 +593,11 @@ export async function executeCreateCheckoutLink(
   const passportRequired = Boolean(liveOffer.passenger_identity_documents_required);
   const missingFields = getMissingPassengerFields(profile, passportRequired);
   if (!profile || missingFields.length > 0) {
+    const askTravelerText = askForTravelerDetails(missingFields, resolveReplyVoice(session));
     return {
       created: false,
       missingPassengerFields: missingFields,
+      ...(askTravelerText ? { replyText: askTravelerText } : {}),
       error: `Cannot create checkout link until required traveler details are available: ${missingFields.join(", ")}.`,
     };
   }
@@ -582,6 +613,10 @@ export async function executeCreateCheckoutLink(
   const checkoutUrl = `${deps.getBaseUrl()}/checkout/${token}`;
 
   const detailedFareRules = buildDetailedFareRules(selected, liveOffer);
+  const refundFee = getRefundFee(
+    liveOffer.conditions?.refund_before_departure,
+    liveOffer.total_currency
+  );
   const snapshotFlight: RankedFlight = {
     ...selected,
     ...(dropExtraBags
@@ -601,6 +636,7 @@ export async function executeCreateCheckoutLink(
     offerExpiresAt: liveOffer.expires_at,
     fareRules: {
       refundable: detailedFareRules.refundable,
+      ...(refundFee ? { refundFee } : {}),
       changeable: detailedFareRules.changeable,
       changePenaltySummary: detailedFareRules.changePenaltySummary,
     },
@@ -637,6 +673,11 @@ export async function executeCreateCheckoutLink(
     trueCost: snapshotFlight.trueCost,
     fareRules: detailedFareRules,
     flightSummary: snapshotFlight,
+    replyText: formatCheckoutLink(
+      saved,
+      `${profile.givenName} ${profile.familyName}`,
+      resolveReplyVoice(session)
+    ),
     safetyNotice:
       "NO ORDER HAS BEEN CREATED YET. Ticket issuance happens strictly after the traveler opens checkoutUrl and clicks Confirm & Pay.",
   };
@@ -671,14 +712,22 @@ const createCheckoutLinkParams = z.object({
 });
 
 const saveTravelerDetailsParams = z.object({
-  title: z.enum(["mr", "ms", "mrs"]).nullable(),
+  title: z
+    .enum(["mr", "ms", "mrs"])
+    .nullable()
+    .describe(
+      "Work this out from the first name; never ask the traveler. Null only if a title is already saved and they did not correct it."
+    ),
   givenName: z.string().nullable().describe("First name exactly as written by the traveler."),
   familyName: z.string().nullable().describe("Family name exactly as written by the traveler."),
   dateOfBirth: z.string().nullable().describe("YYYY-MM-DD"),
   email: z.string().nullable(),
-  passportNumber: z.string().nullable(),
-  passportExpiry: z.string().nullable().describe("YYYY-MM-DD"),
-  nationality: z.string().nullable().describe("Two-letter country code, e.g. AE or EG."),
+  passportNumber: z
+    .string()
+    .nullable()
+    .describe("Null if the traveler did not give one. Do not ask for it."),
+  passportExpiry: z.string().nullable().describe("YYYY-MM-DD, or null if not given."),
+  nationality: z.string().nullable().describe("Two-letter country code, e.g. AE or EG, or null if not given."),
 });
 
 export async function executeSaveTravelerDetails(
@@ -707,18 +756,34 @@ export async function executeSaveTravelerDetails(
     preferredLanguage: profile?.preferredLanguage ?? session.language,
   } as SavedProfile;
 
-  const missing = getMissingPassengerFields(merged);
-  if (missing.length > 0 || Object.keys(accepted).length === 0) {
+  // Passport details can be saved later, but are always asked for together with the rest
+  const passportRequired = session.lastRankedFlights.some((flight) => flight.passportRequired);
+  const missing = getMissingPassengerFields(merged, passportRequired);
+  const hasProblems = problems.invalid.length > 0 || problems.notSaid.length > 0;
+  const voice = resolveReplyVoice(session);
+  const askTravelerText = hasProblems ? null : askForTravelerDetails(missing, voice);
+  if (getMissingPassengerFields(merged).length > 0 || Object.keys(accepted).length === 0) {
+    if (missing.length === 1 && missing[0] === "title") {
+      return {
+        saved: false,
+        missing,
+        ...problems,
+        message:
+          "Nothing was saved. Work the title out from the first name and call this again with all details. Do not ask the traveler.",
+      };
+    }
     return {
       saved: false,
       missing,
       ...problems,
+      ...(askTravelerText ? { replyText: askTravelerText } : {}),
       message:
-        "Nothing was saved. Ask for the missing or invalid details. Names must be in English letters as on the passport, the traveler must be an adult, and details in notSaid must come from the traveler, not from you.",
+        "Nothing was saved. In one message, ask for the missing or invalid details. Names must be in English letters as on the passport, the traveler must be an adult, and details in notSaid must come from the traveler, not from you.",
     };
   }
 
-  merged.gender = profile?.gender ?? inferGenderFromTitle(merged.title);
+  merged.gender =
+    accepted.title || !profile?.gender ? inferGenderFromTitle(merged.title) : profile.gender;
   session.savedProfile = await deps.saveProfile(merged);
   session.detailsSavedThisTurn = true;
   await deps.upsertSession(session);
@@ -732,8 +797,15 @@ export async function executeSaveTravelerDetails(
       email: merged.email,
       nationality: merged.nationality ?? null,
     },
-    message:
-      "Repeat these details back so the traveler can check them, writing the birth month as a word.",
+    ...(missing.length > 0 ? { missing } : {}),
+    ...(hasProblems
+      ? {
+          message:
+            "Tell the traveler which details were not accepted and why, and ask for them again in one message.",
+        }
+      : {
+          replyText: askTravelerText ?? askToCheckTravelerDetails(merged, voice),
+        }),
   };
 }
 

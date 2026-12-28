@@ -1,5 +1,6 @@
 // src/services/travelerEvidence.ts
 import { normalizeArabic } from "./arabicDialect.js";
+import type { TripDetail } from "./chatMessages.js";
 import type { SearchCriteria } from "../types.js";
 
 /**
@@ -10,10 +11,71 @@ export interface TravelerWords {
   destination: string | null;
   departureDate: string | null;
   returnTrip: string | null;
+  checkedBags: string | null;
+  preferredTime: string | null;
 }
 
 function normalize(text: string): string {
   return normalizeArabic(text).toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+// Words of a booking request that say nothing about the trip. The model sometimes quotes one
+// of these ("ابي") as the departure city when none was given.
+const REQUEST_WORDS = new Set(
+  normalize(
+    "ابي ابغى ابغي ابا ودي بدي عايز عايزه عاوز عاوزه محتاج محتاجه اريد احجز احجزلي حجز شوفلي دورلي لي طالع مسافر اسافر اروح رحلة رحله رحلات طيارة طيران تذكرة سفر من الى إلى على في يوم مع لو سمحت مرحبا السلام عليكم هلا اهلا " +
+      "i i'm im we want need would like to from a an the my me please book booking find get go going fly flying travel flight flights ticket trip hi hello hey on in with for"
+  ).split(" ")
+);
+
+/** The words of a quote that could name a trip detail. */
+function meaningfulWords(quote: string | null): string[] {
+  return normalize(quote ?? "")
+    .split(/[\s,،.!?؟]+/)
+    .filter((word) => word !== "" && !REQUEST_WORDS.has(word));
+}
+
+function isQuoted(quote: string | null, userMessages: string[]): boolean {
+  const wanted = normalize(quote ?? "");
+  return (
+    meaningfulWords(quote).length > 0 &&
+    userMessages.some((message) => normalize(message).includes(wanted))
+  );
+}
+
+/** True if both quotes name the same place, e.g. "دبي" or "ابي رحلة لدبي" and "لدبي". */
+function isSamePlace(origin: string | null, destination: string | null): boolean {
+  const from = meaningfulWords(origin).join(" ");
+  const to = meaningfulWords(destination).join(" ");
+  return from === to || `ل${from}` === to || from.replace(/^ال/, "لل") === to;
+}
+
+/**
+ * Lists the trip details to ask for before the first search. Bags and time have defaults, so
+ * they are asked for only once.
+ */
+export function findMissingTripDetails(
+  words: Omit<TravelerWords, "returnTrip">,
+  returnDateMissing: boolean,
+  userMessages: string[],
+  alreadyAsked: readonly TripDetail[]
+): TripDetail[] {
+  const missing: TripDetail[] = [];
+  if (
+    !isQuoted(words.origin, userMessages) ||
+    isSamePlace(words.origin, words.destination)
+  ) {
+    missing.push("origin");
+  }
+  if (!isQuoted(words.destination, userMessages)) missing.push("destination");
+  if (!isQuoted(words.departureDate, userMessages)) missing.push("departureDate");
+  else if (returnDateMissing) missing.push("returnDate");
+  for (const detail of ["checkedBags", "preferredTime"] as const) {
+    if (!isQuoted(words[detail], userMessages) && !alreadyAsked.includes(detail)) {
+      missing.push(detail);
+    }
+  }
+  return missing;
 }
 
 /**
@@ -25,36 +87,38 @@ export function findUnsupportedDetails(
   criteria: SearchCriteria,
   words: TravelerWords,
   userMessages: string[],
-  previous: SearchCriteria | null
+  previous: SearchCriteria | null,
+  alreadyAsked: readonly TripDetail[] = []
 ): Array<keyof TravelerWords> {
-  const said = userMessages.map(normalize);
-  const isQuoted = (quote: string | null) => {
-    const wanted = normalize(quote ?? "");
-    return wanted !== "" && said.some((message) => message.includes(wanted));
-  };
+  const wasSaid = (quote: string | null) => isQuoted(quote, userMessages);
   const sameRoute =
     previous?.originIata === criteria.originIata &&
     previous?.destinationIata === criteria.destinationIata;
 
   const unsupported: Array<keyof TravelerWords> = [];
   if (!sameRoute) {
-    const originIsDestination =
-      normalize(words.origin ?? "") === normalize(words.destination ?? "");
-    if (!isQuoted(words.origin) || originIsDestination) unsupported.push("origin");
-    if (!isQuoted(words.destination)) unsupported.push("destination");
+    if (!wasSaid(words.origin) || isSamePlace(words.origin, words.destination)) {
+      unsupported.push("origin");
+    }
+    if (!wasSaid(words.destination)) unsupported.push("destination");
   }
   if (
-    !isQuoted(words.departureDate) &&
+    !wasSaid(words.departureDate) &&
     !(sameRoute && previous?.departureDate === criteria.departureDate)
   ) {
     unsupported.push("departureDate");
   }
   if (
     criteria.returnDate &&
-    !isQuoted(words.returnTrip) &&
+    !wasSaid(words.returnTrip) &&
     !(sameRoute && previous?.returnDate)
   ) {
     unsupported.push("returnTrip");
+  }
+  for (const detail of ["checkedBags", "preferredTime"] as const) {
+    if (!sameRoute && !wasSaid(words[detail]) && !alreadyAsked.includes(detail)) {
+      unsupported.push(detail);
+    }
   }
   return unsupported;
 }

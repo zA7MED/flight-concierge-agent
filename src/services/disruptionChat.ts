@@ -10,6 +10,7 @@ import {
   type StoredDisruptionRecord,
 } from "../agents/disruptionAgent.js";
 import type { AgentRole, AgentSessionState, SupportedLanguage } from "../types.js";
+import { describeFareRules } from "./chatMessages.js";
 import {
   clearPendingDisruption,
   getAgentBeforeAlert,
@@ -81,17 +82,7 @@ export function pickOption(options: RecoveryOption[], text: string): RecoveryOpt
 }
 
 function describeRules(option: RecoveryOption, lang: SupportedLanguage): string {
-  const { refundable, changeable, changePenaltySummary } = option.fareRules;
-  if (lang === "en") {
-    return `${changePenaltySummary}, ${refundable ? "refundable" : "non-refundable"}`;
-  }
-  const fee = changePenaltySummary.match(/\((.+) fee\)/)?.[1];
-  const change = !changeable
-    ? "غير قابلة للتعديل"
-    : fee && /\d/.test(fee)
-      ? `قابلة للتعديل برسوم ${fee}`
-      : "قابلة للتعديل بدون رسوم";
-  return `${change}، ${refundable ? "قابلة للاسترداد" : "غير قابلة للاسترداد"}`;
+  return describeFareRules(option.fareRules, lang);
 }
 
 function describeOldTicket(plan: OldTicketPlan, lang: SupportedLanguage): string {
@@ -103,15 +94,15 @@ function describeOldTicket(plan: OldTicketPlan, lang: SupportedLanguage): string
         : `If you confirm, we also cancel your old ticket and you get ${plan.amount} ${plan.currency} back.`;
     case "no_refund":
       return ar
-        ? "ما راح نلغي تذكرتك القديمة لأن إلغاءها الآن يرجع لك 0. اسأل شركة الطيران عن استرداد كامل بسبب تغيير الرحلة."
+        ? "لن نلغي تذكرتك القديمة لأن إلغاءها الآن يرجع لك 0. اسأل شركة الطيران عن استرداد كامل بسبب تغيير الرحلة."
         : "We won't cancel your old ticket, because cancelling it now would refund 0. Ask the airline about a full refund for the disruption.";
     case "has_return_flight":
       return ar
-        ? "ما راح نلغي تذكرتك القديمة لأن فيها رحلة العودة. تواصل مع شركة الطيران عشان تبقى رحلة العودة محجوزة."
+        ? "لن نلغي تذكرتك القديمة لأن فيها رحلة العودة. تواصل مع شركة الطيران حتى تبقى رحلة العودة محجوزة."
         : "We won't cancel your old ticket, because it includes your return flight. Contact the airline to keep that flight active.";
     case "unavailable":
       return ar
-        ? "ما راح نلغي تذكرتك القديمة لأننا ما قدرنا نعرف مبلغ الاسترداد. تقدر تطلب إلغاءها بعدين."
+        ? "لن نلغي تذكرتك القديمة لأننا لم نتمكن من معرفة مبلغ الاسترداد. يمكنك طلب إلغائها لاحقاً."
         : "We won't cancel your old ticket, because we couldn't check its refund. You can ask to cancel it later.";
   }
 }
@@ -146,7 +137,7 @@ export function formatReview(option: RecoveryOption, lang: SupportedLanguage): s
   lines.push(
     "",
     ar
-      ? "رد بكلمة *تأكيد* للحجز، أو *إلغاء* للتراجع. ما راح نحجز أي شيء قبل موافقتك."
+      ? "رد بكلمة *تأكيد* للحجز، أو *إلغاء* للتراجع. لن نحجز أي شيء قبل موافقتك."
       : "Reply *CONFIRM* to book it, or *CANCEL* to stop. Nothing is booked until you confirm."
   );
   return lines.join("\n");
@@ -158,7 +149,7 @@ function describeChanges(
   lang: SupportedLanguage
 ): string {
   const ar = lang === "ar";
-  const lines = [ar ? "⚠️ تغير العرض، وما حجزنا أي شيء." : "⚠️ The offer changed. Nothing was booked."];
+  const lines = [ar ? "⚠️ تغير العرض، ولم نحجز أي شيء." : "⚠️ The offer changed. Nothing was booked."];
   if (before.fareTotal !== after.fareTotal || before.currency !== after.currency) {
     lines.push(
       `• ${ar ? "السعر" : "Price"}: ${before.fareTotal} ${before.currency} ➔ *${after.fareTotal} ${after.currency}*`
@@ -188,7 +179,7 @@ function askForNumber(count: number, lang: SupportedLanguage): string {
 
 function formatOptionList(options: RecoveryOption[], lang: SupportedLanguage): string {
   const lines = options.map(
-    (o, i) => `*${i + 1}.* ${o.airline} (${o.flightNumber}) ${o.departure}, ${o.fareTotal} ${o.currency}`
+    (o, i) => `*${i + 1}.* ${o.airline}, ${o.departure}, ${o.fareTotal} ${o.currency}`
   );
   const heading = lang === "ar" ? "الرحلات البديلة:" : "Your replacement flights:";
   return [heading, ...lines, askForNumber(options.length, lang)].join("\n");
@@ -204,7 +195,7 @@ function formatMissingDetails(missing: string[], lang: SupportedLanguage): strin
     })
     .join("\n");
   return lang === "ar"
-    ? `ما حجزنا أي شيء لأن هذه البيانات ناقصة:\n${list}\nما نقدر نكمل هذا الحجز من المحادثة. تواصل مع شركة الطيران لإعادة الحجز.`
+    ? `لم نحجز أي شيء لأن هذه البيانات ناقصة:\n${list}\nلا يمكننا إكمال هذا الحجز من المحادثة. تواصل مع شركة الطيران لإعادة الحجز.`
     : `Nothing was booked, because these details are missing:\n${list}\nWe can't finish this booking in the chat. Please contact the airline to rebook.`;
 }
 
@@ -241,7 +232,7 @@ function formatSuccess(
     const pnr = oldPnr ? ` ${oldPnr}` : "";
     lines.push(
       ar
-        ? `• ⚠️ ما قدرنا نأكد إلغاء التذكرة القديمة بالمبلغ اللي وافقت عليه. للمحاولة مرة ثانية اكتب: الغي الحجز${pnr}`
+        ? `• ⚠️ لم نتمكن من تأكيد إلغاء التذكرة القديمة بالمبلغ الذي وافقت عليه. للمحاولة مرة أخرى اكتب: الغي الحجز${pnr}`
         : `• ⚠️ We couldn't confirm that your old ticket was cancelled for the refund you agreed to. To try again, reply: cancel my booking${pnr}`
     );
   }
@@ -254,28 +245,28 @@ const FAILURES: Partial<
   DUFFEL_ORDER_FAILED: {
     stillOpen: true,
     en: "The airline did not accept this booking, so nothing was booked. You can try again or pick the other option.",
-    ar: "شركة الطيران ما قبلت هذا الحجز، وما حجزنا أي شيء. تقدر تحاول مرة ثانية أو تختار الخيار الثاني.",
+    ar: "شركة الطيران لم تقبل هذا الحجز، ولم نحجز أي شيء. يمكنك المحاولة مرة أخرى أو اختيار الخيار الثاني.",
   },
   BOOKING_CHECK_FAILED: {
     stillOpen: true,
     en: "We couldn't check your booking just now, so nothing was booked. Please try again in a minute.",
-    ar: "ما قدرنا نتحقق من حجزك الآن، وما حجزنا أي شيء. حاول مرة ثانية بعد دقيقة.",
+    ar: "لم نتمكن من التحقق من حجزك الآن، ولم نحجز أي شيء. حاول مرة أخرى بعد دقيقة.",
   },
   ORDER_STATUS_UNKNOWN: {
     stillOpen: false,
     en: "We could not confirm whether your new ticket was issued. Please don't book again until our team checks it.",
-    ar: "ما قدرنا نتأكد إذا صدرت تذكرتك الجديدة. رجاءً لا تحجز مرة ثانية لين يتأكد فريقنا.",
+    ar: "لم نتمكن من التأكد من صدور تذكرتك الجديدة. رجاءً لا تحجز مرة أخرى حتى يتأكد فريقنا.",
   },
   ALREADY_REBOOKED: {
     stillOpen: false,
     en: "This trip is already rebooked, being rebooked, or cancelled, so nothing more was booked. Reply *my bookings* to see it.",
-    ar: "هذه الرحلة تم تغيير حجزها أو إلغاؤها أو جاري العمل عليها، وما حجزنا شيء إضافي. اكتب *حجوزاتي* لعرضها.",
+    ar: "هذه الرحلة تم تغيير حجزها أو إلغاؤها أو جاري العمل عليها، ولم نحجز شيئاً إضافياً. اكتب *حجوزاتي* لعرضها.",
   },
 };
 const NO_FLIGHT_LEFT = {
   stillOpen: false,
   en: "That flight is no longer available and nothing was booked. Tell me your route and date and I'll search for other flights.",
-  ar: "هذه الرحلة ما عادت متوفرة وما حجزنا أي شيء. أخبرني بالمسار والتاريخ وأبحث لك عن رحلات ثانية.",
+  ar: "هذه الرحلة لم تعد متوفرة ولم نحجز أي شيء. أخبرني بالمسار والتاريخ لأبحث لك عن رحلات أخرى.",
 };
 
 /**
@@ -338,7 +329,7 @@ export async function handleDisruptionReply(
   if (isActive && DISMISS_PATTERN.test(text)) {
     return finish(
       lang === "ar"
-        ? "تمام، ما حجزنا أي بديل وما تغير حجزك الحالي. لعرض الخيارات مرة ثانية اكتب *البدائل*."
+        ? "لم نحجز أي بديل ولم يتغير حجزك الحالي. لعرض الخيارات مرة أخرى اكتب *البدائل*."
         : "No problem. Nothing was booked and your current booking is unchanged. To see the options again, reply *replacements*."
     );
   }
@@ -392,7 +383,7 @@ async function confirmStagedOption(
     }
     const gone =
       lang === "ar"
-        ? `رحلة ${staged.flightNumber} ما عادت متوفرة، وما حجزنا أي شيء.`
+        ? `رحلة ${staged.flightNumber} لم تعد متوفرة، ولم نحجز أي شيء.`
         : `${staged.flightNumber} is no longer available. Nothing was booked.`;
     return stay(`${gone}\n${formatOptionList(updated, lang)}`);
   }

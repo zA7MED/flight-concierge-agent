@@ -1,6 +1,7 @@
 // src/scripts/testReplyCheck.ts
 import assert from "node:assert/strict";
-import { findWrongTimes, formatFlightSummary } from "../services/replyCheck.js";
+import { formatFlightOptions } from "../services/chatMessages.js";
+import { findWrongTimes } from "../services/replyCheck.js";
 import type { RankedFlight } from "../types.js";
 
 const flight = {
@@ -21,7 +22,17 @@ const flight = {
     durationMinutes: 420,
     stops: 0,
   },
-  trueCost: { totalTrueCost: 218.64, currency: "USD", bagFeeEstimated: true },
+  stops: 1,
+  checkedBagsIncluded: 0,
+  fareRules: { refundable: false, changeable: false, changePenaltySummary: "Changes not permitted" },
+  trueCost: {
+    baseFare: 178.64,
+    mandatoryBagFee: 35,
+    conciergeFee: 5,
+    totalTrueCost: 218.64,
+    currency: "USD",
+    bagFeeEstimated: true,
+  },
 } as unknown as RankedFlight;
 
 const wrong = (reply: string, userMessages: string[] = []) =>
@@ -36,10 +47,12 @@ assert.deepEqual(wrong("الإقلاع ٠٥:٢٥ والوصول ٠٨:٠٧ مسا
 assert.deepEqual(wrong("Nothing leaves after 14:00", ["after 14:00 please"]), []);
 assert.deepEqual(wrong("Where are you flying from?"), []);
 
-for (const language of ["en", "ar"] as const) {
-  const summary = formatFlightSummary([flight], language, false);
-  assert.deepEqual(wrong(summary), []);
-  for (const fact of ["ZZ9477", "ZZ9478", "05:25", "218.64 USD"]) assert.ok(summary.includes(fact));
+for (const voice of ["en", "ar", "gulf", "egyptian"] as const) {
+  const options = formatFlightOptions([flight], 1, voice);
+  assert.deepEqual(wrong(options), []);
+  for (const fact of ["Duffel Airways", "05:25", "00:10", "218.64 USD"]) {
+    assert.ok(options.includes(fact), `${voice}: ${fact}`);
+  }
 }
 
 console.log("All reply check tests passed.");

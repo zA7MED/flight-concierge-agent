@@ -432,7 +432,7 @@ async function testHandoff() {
 
   // A new trip while Agent 2 is active is answered by Agent 1 and stays there
   const result = await handleIncomingUserMessage("p", "Dubai to Paris on 5 January", deps);
-  assert.equal(result.reply, "search reply");
+  assert.ok(result.reply.endsWith("search reply"));
   assert.equal(stored.activeAgent, "search_agent");
   assert.deepEqual(calls, ["user:search_agent", "assistant:search_agent"]);
 

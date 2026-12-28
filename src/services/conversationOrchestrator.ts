@@ -5,10 +5,13 @@ import {
   type BookingAgentTurnResult,
 } from "../agents/bookingAgent.js";
 import {
+  getUserMessagesNewestFirst,
   runSearchAgentTurn,
   type SearchAgentTurnResult,
 } from "../agents/searchAgent.js";
 import { getOrCreateSession, upsertSession } from "../config/supabase.js";
+import { resolveReplyVoice } from "./arabicDialect.js";
+import { ALL_TRIP_QUESTIONS, askForTripDetails, getIntro } from "./chatMessages.js";
 import { handleDisruptionReply, type DisruptionChatResult } from "./disruptionChat.js";
 import {
   appendConversationTurn,
@@ -23,6 +26,8 @@ export interface OrchestratorResult {
   session: AgentSessionState;
   latencyMs: number;
   modelUsed?: string;
+  /** True when a newer message arrived, so this reply must not be sent. */
+  outdated?: boolean;
 }
 
 export interface OrchestratorDeps {
@@ -66,6 +71,10 @@ const defaultOrchestratorDeps: OrchestratorDeps = {
 
 const RESET_PATTERN =
   /^(reset|restart|start over|new session|ابدأ من جديد|ابدا من جديد|إعادة|اعادة)$/i;
+
+export function isResetMessage(message: string): boolean {
+  return RESET_PATTERN.test(message.trim());
+}
 
 const EXPLICIT_NEW_SEARCH_PATTERN =
   /\b(search again|new search|find another|different flight|refresh (prices|fares|offers)|another date|change destination|fly to|flights? from)\b|(ابحث|بحث جديد|رحلة تانية|رحلة ثانية|رحله ثانيه|تحديث الأسعار|غير الوجهة|شوفلي رحلة|ابي رحلة|أبغى رحلة|عايز طيارة|عاوز طيارة|عايز رحلة)/i;
@@ -125,26 +134,32 @@ export function decideTargetAgent(
 export async function handleIncomingUserMessage(
   phoneNumber: string,
   userMessage: string,
-  deps: OrchestratorDeps = defaultOrchestratorDeps
+  deps: OrchestratorDeps = defaultOrchestratorDeps,
+  isOutdated: () => Promise<boolean> = async () => false
 ): Promise<OrchestratorResult> {
   const startedAt = Date.now();
   const trimmed = userMessage.trim();
   const session = await deps.getOrCreateSession(phoneNumber);
 
   // Explicit session reset command
-  if (RESET_PATTERN.test(trimmed)) {
-    const isArabic = /[\u0600-\u06FF]/.test(trimmed) || session.language === "ar";
+  if (isResetMessage(trimmed)) {
+    if (/[\u0600-\u06FF]/.test(trimmed)) session.language = "ar";
+    // "reset" says nothing about the dialect, so use the messages before it
+    const earlier = await deps.loadHistory(phoneNumber);
+    const voice = resolveReplyVoice(session, getUserMessagesNewestFirst(earlier, trimmed));
+    const reply = `${getIntro(voice)}\n\n${askForTripDetails(ALL_TRIP_QUESTIONS, voice)}`;
     session.activeAgent = "search_agent";
     session.lastSearchCriteria = null;
     session.lastRankedFlights = [];
     session.activeCheckoutSessionId = null;
     await deps.upsertSession(session);
     await deps.clearHistory(phoneNumber);
+    // Kept, so the introduction is not sent again with the next reply
+    await deps.appendTurn(phoneNumber, "user", "search_agent", trimmed);
+    await deps.appendTurn(phoneNumber, "assistant", "search_agent", reply);
 
     return {
-      reply: isArabic
-        ? "تم بدء محادثة جديدة ✈️ أخبرني من أين وإلى أين تود السفر ومتى؟"
-        : "Fresh session started ✈️ Where would you like to fly from, to, and on what date?",
+      reply,
       routedAgent: "search_agent",
       session,
       latencyMs: Date.now() - startedAt,
@@ -206,16 +221,30 @@ export async function handleIncomingUserMessage(
   }
 
   const result = await deps.runSearchAgent(phoneNumber, trimmed, history);
+  // A search changes nothing, so its reply can be dropped when the traveler has written again
+  if (!result.selectedFlight && (await isOutdated())) {
+    return {
+      reply: "",
+      routedAgent: "search_agent",
+      session: result.session,
+      latencyMs: Date.now() - startedAt,
+      outdated: true,
+    };
+  }
+  const reply =
+    history.length === 0
+      ? `${getIntro(resolveReplyVoice(result.session, [trimmed]))}\n\n${result.reply}`
+      : result.reply;
   if (result.selectedFlight) {
     // The traveler picked a flight with Agent 1, so their next message goes to Agent 2
     result.session.activeAgent = "booking_agent";
     await deps.upsertSession(result.session);
   }
   await deps.appendTurn(phoneNumber, "user", "search_agent", trimmed);
-  await deps.appendTurn(phoneNumber, "assistant", "search_agent", result.reply);
+  await deps.appendTurn(phoneNumber, "assistant", "search_agent", reply);
 
   return {
-    reply: result.reply + reminder,
+    reply: reply + reminder,
     routedAgent: "search_agent",
     session: result.session,
     latencyMs: Date.now() - startedAt,

@@ -85,8 +85,11 @@ export interface RankedFlight {
   outsidePreferredTime?: boolean; // Set only when the traveler asked for a time of day
   checkedBagsIncluded: number;
   requestedCheckedBags?: number; // Bags the traveler agreed to; set on checkout links
+  extraBagWeightKg?: number; // Weight limit of the extra bags, when the airline gives one
+  passportRequired?: boolean; // Set once Agent 2 has checked the live offer
   fareRules: {
     refundable: boolean;
+    refundFee?: string; // e.g., "40.00 USD"; omitted when the refund is free
     changeable: boolean;
     changePenaltySummary: string;
   };

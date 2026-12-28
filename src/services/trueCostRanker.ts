@@ -177,9 +177,18 @@ function computeBagFee(
   offer: RankableOffer,
   requestedBags: number,
   fallbackBagFee: number
-): { fee: number; estimated: boolean } {
-  const { cost, unpriced } = selectCheckedBags(offer, requestedBags);
-  return { fee: round2(cost + unpriced * fallbackBagFee), estimated: unpriced > 0 };
+): { fee: number; estimated: boolean; weightKg?: number } {
+  const { services, cost, unpriced } = selectCheckedBags(offer, requestedBags);
+  const weights = services.map(({ id }) => {
+    const service = offer.available_services?.find((svc) => svc.id === id);
+    return service?.type === "baggage" ? service.metadata?.maximum_weight_kg : null;
+  });
+  const weightKg = Math.min(...weights.map((weight) => weight ?? 0));
+  return {
+    fee: round2(cost + unpriced * fallbackBagFee),
+    estimated: unpriced > 0,
+    ...(unpriced === 0 && services.length > 0 && weightKg > 0 ? { weightKg } : {}),
+  };
 }
 
 /**
@@ -231,8 +240,22 @@ function getConciergeFeeUsd(cabinClass: CabinClass): number {
   return ECONOMY_CONCIERGE_FEE_USD;
 }
 
+/** The airline's fee for a refund, or null when there is none. */
+export function getRefundFee(
+  condition:
+    | { allowed?: boolean; penalty_amount?: string | null; penalty_currency?: string | null }
+    | null
+    | undefined,
+  offerCurrency: string
+): string | null {
+  if (!condition?.allowed || !(Number(condition.penalty_amount) > 0)) return null;
+  return `${condition.penalty_amount} ${condition.penalty_currency ?? offerCurrency}`;
+}
+
 function buildFareRulesSummary(offer: RankableOffer): RankedFlight["fareRules"] {
-  const refundAllowed = offer.conditions.refund_before_departure?.allowed ?? false;
+  const refundCond = offer.conditions.refund_before_departure;
+  const refundAllowed = refundCond?.allowed ?? false;
+  const refundFee = getRefundFee(refundCond, offer.total_currency);
   const changeCond = offer.conditions.change_before_departure;
   const changeable = changeCond?.allowed ?? false;
 
@@ -245,6 +268,7 @@ function buildFareRulesSummary(offer: RankableOffer): RankedFlight["fareRules"] 
 
   return {
     refundable: refundAllowed,
+    ...(refundFee ? { refundFee } : {}),
     changeable,
     changePenaltySummary,
   };
@@ -335,7 +359,11 @@ function scoreOffers(
 
     const baseFare = round2(Number(offer.total_amount));
     const checkedBagsIncluded = getIncludedCheckedBags(offer.slices);
-    const { fee: mandatoryBagFee, estimated: bagFeeEstimated } = computeBagFee(
+    const {
+      fee: mandatoryBagFee,
+      estimated: bagFeeEstimated,
+      weightKg: extraBagWeightKg,
+    } = computeBagFee(
       offer,
       criteria.checkedBags,
       DEFAULT_CHECKED_BAG_FEE_USD * unitsPerUsd
@@ -409,6 +437,7 @@ function scoreOffers(
         ? { outsidePreferredTime }
         : {}),
       checkedBagsIncluded,
+      ...(extraBagWeightKg ? { extraBagWeightKg } : {}),
       fareRules: buildFareRulesSummary(offer),
       trueCost,
       rankScore,

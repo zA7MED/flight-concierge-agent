@@ -47,6 +47,7 @@ import type {
   RankedFlight,
   SavedProfile,
 } from "../types.js";
+import { createMemoryInboxStore, createMessageInbox } from "../services/messageInbox.js";
 
 const NOW_MS = Date.parse("2026-12-25T12:00:00Z");
 
@@ -440,7 +441,10 @@ async function testMultiTurnSessionOrchestrator() {
   const t5 = await handleIncomingUserMessage(phone, "reset", deps);
   assert.equal(t5.routedAgent, "search_agent");
   assert.equal(store.get(phone)?.lastRankedFlights.length, 0);
-  assert.equal((historyStore.get(phone) ?? []).length, 0);
+  assert.equal((historyStore.get(phone) ?? []).length, 2, "Only the reset and the introduction remain");
+  assert.match(t1.reply, /Najm/, "The first reply introduces Najm");
+  assert.doesNotMatch(t4.reply, /Najm|نجم/, "Later replies do not");
+  assert.match(t5.reply, /Najm|نجم/);
 
   // Extra router checks
   const withFlights = makeSession({ activeAgent: "search_agent" });
@@ -502,6 +506,7 @@ async function testExpressHttpEndToEnd() {
   let rejectSignature = false;
   const asyncOutboundMessages: Array<{ to: string; body: string }> = [];
   const metaOutboundMessages: Array<{ to: string; body: string }> = [];
+  const typingShownFor: string[] = [];
 
   const whatsappDeps: WhatsAppWebhookDeps = {
     handleMessage: async (_from, msg) => ({
@@ -522,6 +527,10 @@ async function testExpressHttpEndToEnd() {
     validateMetaSignature: () => !rejectSignature,
     isTwilioConfigured: () => true,
     isMetaConfigured: () => true,
+    inbox: createMessageInbox(createMemoryInboxStore(), 0, 5),
+    showTyping: async (messageId) => {
+      typingShownFor.push(messageId);
+    },
   };
 
   const checkoutDeps: CheckoutRouteDeps = {
@@ -697,6 +706,7 @@ async function testExpressHttpEndToEnd() {
     assert.equal(metaPostDup.status, 200);
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(metaOutboundMessages.length, 1, "Duplicate Meta wamid should not reply twice");
+    assert.deepEqual(typingShownFor, ["wamid.unique_001"]);
     assert.equal(metaOutboundMessages[0].to, "whatsapp:+201012345678");
     assert.ok(metaOutboundMessages[0].body.includes("Mock agent reply to: Option 1"));
 

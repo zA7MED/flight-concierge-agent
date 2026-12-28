@@ -1,5 +1,5 @@
 // src/tools/searchTools.ts
-import { tool, type RunContext } from "@openai/agents";
+import { ModelBehaviorError, tool, type RunContext } from "@openai/agents";
 import { z } from "zod";
 import {
   getDuffelErrorInfo,
@@ -7,8 +7,19 @@ import {
   searchRawDuffelOffers,
 } from "../config/duffel.js";
 import { getSavedProfileByPhone, upsertSession } from "../config/supabase.js";
+import { resolveReplyVoice } from "../services/arabicDialect.js";
+import {
+  askForTripDetails,
+  formatAlternatives,
+  formatFlightOptions,
+  formatSelectedFlight,
+  type TripDetail,
+} from "../services/chatMessages.js";
 import { duffelOfferSource, resolveSelectedFlight } from "../services/offerRefresh.js";
-import { findUnsupportedDetails } from "../services/travelerEvidence.js";
+import {
+  findMissingTripDetails,
+  findUnsupportedDetails,
+} from "../services/travelerEvidence.js";
 import { rankOffersWithLiveBagFees } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
@@ -22,6 +33,8 @@ import type {
 export interface SearchAgentContext extends AgentSessionState {
   /** Everything the traveler wrote in this conversation, used to reject guessed details. */
   userMessages?: string[];
+  /** Bags and flight time are asked for only once, so the bot remembers what it asked. */
+  askedTripDetails?: TripDetail[];
   /** Set when the traveler picked an option and its offer and price are confirmed current. */
   selectedFlight?: RankedFlight;
   /** Duffel search + ranking time for each search in this turn. */
@@ -75,6 +88,47 @@ export const getSavedProfileTool = tool({
   },
 });
 
+// Separate text fields: Gemini often fills a nested object of quotes in the wrong shape
+const quote = (example: string) =>
+  z
+    .string()
+    .nullable()
+    .describe(
+      `The traveler's exact words for this detail, copied from their messages in their language, e.g. ${example}. Null if they did not say it; never fill it with other words such as 'ابي' or 'flight'. Never translate or invent.`
+    );
+
+const tripQuotes = {
+  originQuote: quote("'من دبي'"),
+  destinationQuote: quote("'to London'"),
+  departureDateQuote: quote("'بكرة'"),
+  checkedBagsQuote: quote("'مع شنطة' or 'no bags'"),
+  preferredTimeQuote: quote("'الصبح' or 'any time'"),
+};
+
+function getTripWords(input: Record<keyof typeof tripQuotes, string | null>) {
+  return {
+    origin: input.originQuote,
+    destination: input.destinationQuote,
+    departureDate: input.departureDateQuote,
+    checkedBags: input.checkedBagsQuote,
+    preferredTime: input.preferredTimeQuote,
+  };
+}
+
+/** The return date, null for a one-way trip, or undefined if it is not a usable date. */
+function readReturnDate(value: string | null): string | null | undefined {
+  const text = value?.trim() ?? "";
+  if (/^(null|none)?$/i.test(text)) return null;
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : undefined;
+}
+
+/** Lets the model correct a call it filled in wrongly, instead of reporting a failure. */
+function explainToolError(_context: unknown, error: unknown): string {
+  return error instanceof ModelBehaviorError
+    ? "The arguments did not match the tool's schema, so nothing was run. Correct them and call the tool again."
+    : "An error occurred while running the tool.";
+}
+
 const searchFlightsParams = z.object({
   originIata: z
     .string()
@@ -88,9 +142,9 @@ const searchFlightsParams = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .describe("Departure date in YYYY-MM-DD format."),
+  // Checked in the tool: Gemini sometimes writes the text "null" for a one-way trip
   returnDate: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable()
     .describe("Return date in YYYY-MM-DD format, only when the traveler explicitly asked for a round trip or a return flight. Otherwise null (one-way)."),
   cabinClass: z
@@ -110,16 +164,50 @@ const searchFlightsParams = z.object({
     .enum(["morning", "afternoon", "evening", "any"])
     .nullable()
     .describe("Preferred departure window if mentioned, otherwise null."),
-  travelerWords: z
-    .object({
-      origin: z.string().nullable(),
-      destination: z.string().nullable(),
-      departureDate: z.string().nullable(),
-      returnTrip: z.string().nullable(),
-    })
-    .describe(
-      "For each detail, the exact words copied from the traveler's own messages, in their language (e.g. origin 'من دبي', departureDate 'بكرة'). Null if the traveler did not say it. Never translate or invent."
-    ),
+  ...tripQuotes,
+  returnTripQuote: quote("'ذهاب وعودة' or 'return on Sunday'"),
+});
+
+/**
+ * Asks for all missing trip details in one message, written in code.
+ */
+export const askTripDetailsTool = tool({
+  name: "ask_trip_details",
+  description:
+    "Ask the traveler for every trip detail they have not given yet, in one message. The message is sent for you.",
+  parameters: z.object({
+    ...tripQuotes,
+    returnDateMissing: z
+      .boolean()
+      .describe("True only if the traveler asked for a return flight without giving its date."),
+  }),
+  errorFunction: explainToolError,
+  execute: async (input, runContext?: RunContext<SearchAgentContext>) => {
+    const context = runContext?.context;
+    const missing = findMissingTripDetails(
+      getTripWords(input),
+      input.returnDateMissing,
+      context?.userMessages ?? [],
+      context?.askedTripDetails ?? []
+    );
+    if (missing.length === 0) {
+      return {
+        status: "nothing_missing" as const,
+        instruction:
+          "Everything needed was given or already asked. Call search_true_cost_flights now, with the usual defaults.",
+      };
+    }
+    if (context) {
+      // Older options must not catch an answer such as "1" to the bags question
+      context.lastRankedFlights = [];
+      await upsertSession(context);
+    }
+    return {
+      status: "asked" as const,
+      missing,
+      replyText: askForTripDetails(missing, context ? resolveReplyVoice(context) : "en"),
+    };
+  },
 });
 
 /**
@@ -131,15 +219,23 @@ export const searchTrueCostFlightsTool = tool({
   description:
     "Search live Duffel flight offers and compute deterministic True-Cost pricing (including checked baggage fees and concierge fee), returning the Top 2 ranked options.",
   parameters: searchFlightsParams,
+  errorFunction: explainToolError,
   execute: async (
     input,
     runContext?: RunContext<SearchAgentContext>
   ) => {
+    const returnDate = readReturnDate(input.returnDate);
+    if (returnDate === undefined) {
+      return {
+        status: "invalid_return_date",
+        instruction: "No search was run. Call again with returnDate as YYYY-MM-DD, or null for one-way.",
+      };
+    }
     const criteria: SearchCriteria = {
       originIata: input.originIata.toUpperCase(),
       destinationIata: input.destinationIata.toUpperCase(),
       departureDate: input.departureDate,
-      ...(input.returnDate ? { returnDate: input.returnDate } : {}),
+      ...(returnDate ? { returnDate } : {}),
       cabinClass: input.cabinClass,
       checkedBags: input.checkedBags,
       ...(input.nonStopOnly !== null ? { nonStopOnly: input.nonStopOnly } : {}),
@@ -151,16 +247,17 @@ export const searchTrueCostFlightsTool = tool({
     const context = runContext?.context;
     const missing = findUnsupportedDetails(
       criteria,
-      input.travelerWords,
+      { ...getTripWords(input), returnTrip: input.returnTripQuote },
       context?.userMessages ?? [],
-      context?.lastSearchCriteria ?? null
+      context?.lastSearchCriteria ?? null,
+      context?.askedTripDetails ?? []
     );
     if (missing.length > 0) {
       return {
         status: "details_not_given",
         missing,
         instruction:
-          "No search was run. If the traveler did say these details, call again with their exact words. If they did not mention a return, call again with returnDate null. Otherwise ask the traveler for the missing details; never guess them.",
+          "No search was run. If the traveler did say these details, call again with their exact words. If they did not mention a return, call again with returnDate null. Otherwise call ask_trip_details; never guess them.",
       };
     }
 
@@ -216,6 +313,15 @@ export const searchTrueCostFlightsTool = tool({
       latencyMs,
       criteria,
       rankedFlights,
+      ...(rankedFlights.length > 0
+        ? {
+            replyText: formatFlightOptions(
+              rankedFlights,
+              criteria.checkedBags,
+              context ? resolveReplyVoice(context) : "en"
+            ),
+          }
+        : {}),
     };
   },
 });
@@ -261,16 +367,23 @@ export const selectFlightOptionTool = tool({
       };
     }
 
+    const { checkedBags } = context.lastSearchCriteria;
+    const voice = resolveReplyVoice(context);
+    let replyText: string | undefined;
     if (result.status === "unavailable") {
       context.lastRankedFlights = result.alternatives;
+      replyText = formatAlternatives(result.alternatives, checkedBags, voice);
     } else {
       const { flight } = result;
       context.lastRankedFlights = context.lastRankedFlights.map((existing) =>
         existing.rank === flight.rank ? flight : existing
       );
-      if (result.status === "confirmed") context.selectedFlight = flight;
+      if (result.status === "confirmed") {
+        context.selectedFlight = flight;
+        replyText = formatSelectedFlight(flight, checkedBags, voice);
+      }
     }
     await upsertSession(context);
-    return result;
+    return { ...result, ...(replyText ? { replyText } : {}) };
   },
 });
