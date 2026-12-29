@@ -356,8 +356,8 @@ export function createWhatsAppWebhookRouter(
         process.env.WHATSAPP_SEND_ACK_MESSAGE?.trim().toLowerCase() === "true";
       const ackReply = sendAckText
         ? /[\u0600-\u06FF]/.test(rawBody)
-          ? "✈️ تم استلام رسالتك، جاري المراجعة..."
-          : "✈️ Got it! Checking live details for you..."
+          ? "تم استلام رسالتك، جاري المراجعة..."
+          : "Got it! Checking live details for you..."
         : undefined;
 
       res.type("text/xml").status(200).send(buildTwimlReply(ackReply));

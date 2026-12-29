@@ -284,8 +284,8 @@ export async function resumeNewAlert(
     if (!(await hasNewPendingDisruption(session.phoneNumber, sinceMs))) return "";
     if (session.lastRankedFlights.length > 0) {
       return session.language === "ar"
-        ? "✈️ عندك أيضاً رحلات بديلة بانتظارك. اكتب *البدائل* لعرضها."
-        : "✈️ You also have replacement flights waiting. Reply *replacements* to see them.";
+        ? "عندك أيضاً رحلات بديلة بانتظارك. اكتب *البدائل* لعرضها."
+        : "You also have replacement flights waiting. Reply *replacements* to see them.";
     }
     await setActiveAgent(session.phoneNumber, "disruption_agent");
     session.activeAgent = "disruption_agent";
@@ -373,8 +373,8 @@ export async function handleDisruptionReply(
     handled: false,
     reply:
       lang === "ar"
-        ? `✈️ رحلاتك البديلة عن ${record.context.flightNumber} ما زالت بانتظارك. اكتب *البدائل* لعرضها.`
-        : `✈️ Your replacement flights for ${record.context.flightNumber} are still waiting. Reply *replacements* to see them.`,
+        ? `رحلاتك البديلة عن ${record.context.flightNumber} ما زالت بانتظارك. اكتب *البدائل* لعرضها.`
+        : `Your replacement flights for ${record.context.flightNumber} are still waiting. Reply *replacements* to see them.`,
     nextAgent: previousAgent,
   };
 }

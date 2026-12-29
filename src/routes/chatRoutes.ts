@@ -69,7 +69,7 @@ function readAfterId(value: unknown): number {
 export function createChatRouter(deps: ChatRouteDeps = defaultDeps): Router {
   const router = Router();
 
-  router.get("/chat", (_req: Request, res: Response) => {
+  router.get(["/", "/chat"], (_req: Request, res: Response) => {
     res.sendFile(path.resolve(__dirname, "../../public/chat.html"));
   });
 

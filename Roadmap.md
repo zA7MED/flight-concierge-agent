@@ -50,7 +50,7 @@ Using **TypeScript (Node.js)** end-to-end ensures native support from Duffel's o
 | **Flight Inventory** | **Duffel Sandbox (`@duffel/api`)** | **\$0** | Official typed SDK returning real flight schedules, baggage rules, and valid Sandbox PNRs across 500+ airlines. | 
 | **WhatsApp Channel** | **Meta WhatsApp Cloud API** (Official Free Test Number, permanent System User token) + **Twilio WhatsApp Sandbox** (`twilio`) | **\$0** | Official Meta Graph API test number works globally (including Egypt) with no credit card or Business Verification for up to 5 test phones; dual-provider webhook also supports Twilio Sandbox automatically. | 
 | **Database & Vault** | **Supabase (PostgreSQL + RLS Hardening)** | **\$0** *(Free Tier)* | Stores mock traveler profiles, multi-turn agent state & `session_messages` history, pending checkout tokens, and issued orders — locked down with default-deny RLS (`service_role` backend only). | 
-| **Cloud Hosting** | **Vercel (Hobby Free)** | **\$0** *(Free Tier)* | Live production HTTPS deployment at `https://flight-concierge-agent.vercel.app` (zero credit card, serverless-safe webhook handling, `/privacy` & `/data-deletion` pages). | 
+| **Cloud Hosting** | **Vercel (Hobby Free)** | **\$0** *(Free Tier)* | Live production HTTPS deployment at `https://flynajm.vercel.app` (zero credit card, serverless-safe webhook handling, `/privacy` & `/data-deletion` pages). | 
 | **Phase 2 Prototype** | **Figma** | **\$0** | Clickable SwiftUI iOS prototype showing generative flight cards, interactive seat map, passport OCR, and iOS Live Activities. | 
 
 ## 3. System Architecture & Safety Guardrails

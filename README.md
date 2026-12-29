@@ -2,7 +2,7 @@
 
 Najm finds, books and fixes flights in one WhatsApp chat, in English and Arabic (Gulf, Egyptian and neutral). You see the full price, bags included, before you pay. If your flight is delayed or cancelled, Najm writes to you first with other flights.
 
-**Try it in your browser:** https://flight-concierge-agent.vercel.app/chat ([status](https://flight-concierge-agent.vercel.app/health))
+**Try it in your browser:** https://flynajm.vercel.app ([status](https://flynajm.vercel.app/health))
 
 > This is a test version. Flights and booking numbers come from the Duffel Sandbox, and no real card is charged.
 

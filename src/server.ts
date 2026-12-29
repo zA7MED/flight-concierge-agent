@@ -91,24 +91,6 @@ export function createApp(options?: CreateAppOptions): Express {
   // Static assets (public/checkout.html, public/simulator.html)
   app.use(express.static(PUBLIC_DIR));
 
-  // Root & Render health/warm-up check
-  app.get("/", (_req: Request, res: Response) => {
-    res.status(200).json({
-      service: "flight-concierge-agent",
-      status: "ok",
-      endpoints: {
-        health: "GET /health",
-        whatsappWebhook: "POST /webhook/whatsapp",
-        webChat: "GET /chat",
-        checkoutPage: "GET /checkout/:token",
-        checkoutApi: "GET /api/checkout/:token",
-        confirmBooking: "POST /api/confirm-booking",
-        disruptionWebhook: "POST /webhook/disruption",
-        disruptionSimulator: "GET /simulator.html",
-      },
-    });
-  });
-
   app.get("/privacy", (_req: Request, res: Response) => {
     res
       .status(200)

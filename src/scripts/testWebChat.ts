@@ -108,9 +108,11 @@ async function testRoutes() {
   };
 
   try {
-    const page = await fetch(`${base}/chat`);
-    assert.equal(page.status, 200);
-    assert.match(await page.text(), /Najm/);
+    for (const path of ["/", "/chat"]) {
+      const page = await fetch(base + path);
+      assert.equal(page.status, 200);
+      assert.match(await page.text(), /<title>Chat \| Najm/);
+    }
 
     // Reading creates nothing; the first message starts a chat
     let answer = await call("/api/chat");
