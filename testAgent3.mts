@@ -219,7 +219,7 @@ function reset(pax = 1) {
   Object.values(tables).forEach((rows) => rows.splice(0));
   inventory = [
     makeOffer("off_cancelled", "BA1516", `${DAY}T05:25`, "200.00", 1, pax),
-    makeOffer("off_a", "EK0001", `${DAY}T00:50`, "300.00", 1, pax),
+    makeOffer("off_a", "QR0001", `${DAY}T00:50`, "300.00", 1, pax),
     makeOffer("off_b", "LH0631", `${DAY}T09:00`, "290.00", 0, pax),
   ];
   tables.orders.push({
@@ -289,6 +289,34 @@ const nextDay = new Date(Date.parse(DAY) + 86_400_000).toISOString().slice(0, 10
 inventory = [inventory[0], makeOffer("off_next", "BA1516", `${nextDay}T05:25`, "210.00")];
 other = await disrupt();
 assert.deepEqual(other.options.map((o) => o.offerId), ["off_next"]);
+
+// Emirates is never offered, even when it is the cheapest or the only one that day
+reset();
+inventory.push(makeOffer("off_ek", "EK0007", `${DAY}T06:00`, "100.00"));
+other = await disrupt();
+assert.deepEqual(other.options.map((o) => o.offerId).sort(), ["off_a", "off_b"]);
+reset();
+inventory = [
+  makeOffer("off_ek", "EK0007", `${DAY}T06:00`, "100.00"),
+  makeOffer("off_next", "BA1516", `${nextDay}T05:25`, "210.00"),
+];
+other = await disrupt();
+assert.deepEqual(other.options.map((o) => o.offerId), ["off_next"]);
+
+// Also not when the chosen offer expired and Agent 3 searches again
+reset();
+other = await disrupt();
+inventory = [
+  makeOffer("off_ek", "EK0007", `${DAY}T06:00`, "100.00"),
+  makeOffer("off_c", "LH0633", `${DAY}T10:00`, "310.00"),
+];
+const afterExpiry = await confirmDisruptionRebooking({
+  disruptionEventId: other.disruptionEventId,
+  offerId: "off_a",
+} as any);
+assert.equal(created.length, 0);
+assert.doesNotMatch(JSON.stringify(afterExpiry), /off_ek/);
+assert.match(JSON.stringify(afterExpiry), /off_c/);
 
 // Web chat: only airlines that can issue test tickets, and nothing is sent to WhatsApp
 reset();
@@ -410,7 +438,7 @@ assert.equal(result.totalPaid, 320);
 for (const [price, code] of [["300.00", "REBOOKED_AFTER_REFRESH"], ["333.00", "CONFIRMATION_REQUIRED"]]) {
   reset();
   event = await disrupt();
-  inventory[1] = makeOffer("off_a2", "EK0001", `${DAY}T00:50`, price);
+  inventory[1] = makeOffer("off_a2", "QR0001", `${DAY}T00:50`, price);
   result = await confirm(event.disruptionEventId, "off_a");
   assert.equal(result.code, code);
   assert.equal(created.length, code === "CONFIRMATION_REQUIRED" ? 0 : 1);
@@ -420,7 +448,7 @@ assert.equal((await confirm(event.disruptionEventId, "off_a2")).totalPaid, 333);
 // The refreshed offer looks the same in the search, but its live price is higher
 reset();
 event = await disrupt();
-inventory[1] = makeOffer("off_a2", "EK0001", `${DAY}T00:50`, "300.00");
+inventory[1] = makeOffer("off_a2", "QR0001", `${DAY}T00:50`, "300.00");
 livePrices = { off_a2: "310.00" };
 result = await confirm(event.disruptionEventId, "off_a");
 assert.equal(result.code, "CONFIRMATION_REQUIRED");
@@ -429,7 +457,7 @@ assert.equal(created.length, 0);
 
 reset();
 event = await disrupt();
-inventory[1] = makeOffer("off_other", "EK0007", `${DAY}T14:00`, "100.00");
+inventory[1] = makeOffer("off_other", "QR0007", `${DAY}T14:00`, "100.00");
 result = await confirm(event.disruptionEventId, "off_a");
 assert.equal(result.code, "CONFIRMATION_REQUIRED");
 assert.ok(result.updatedOptions?.some((o) => o.offerId === "off_other"));
@@ -611,7 +639,7 @@ assert.equal(sessionRow().active_agent, "disruption_agent");
 let turn = await say(arabicNumber(numberOf("off_a")));
 assert.equal(turn.routedAgent, "disruption_agent");
 assert.equal(created.length, 0);
-assert.match(turn.reply, /EK 0001/);
+assert.match(turn.reply, /QR 0001/);
 assert.match(turn.reply, /نلغي تذكرتك القديمة ويرجع لك 205\.00 USD/);
 assert.match(turn.reply, /تأكيد/);
 assert.deepEqual(refundCalls, ["quote"]);
@@ -767,9 +795,9 @@ assert.equal(created.length, 1);
 // The chosen flight sells out: a "yes" cannot book a flight the traveler has not reviewed
 await startChat({ language: "en" });
 await say(numberOf("off_a"));
-inventory[1] = makeOffer("off_other", "EK0007", `${DAY}T14:00`, "100.00");
+inventory[1] = makeOffer("off_other", "QR0007", `${DAY}T14:00`, "100.00");
 turn = await say("yes");
-assert.match(turn.reply, /EK 0001 is no longer available[\s\S]*Test Air/);
+assert.match(turn.reply, /QR 0001 is no longer available[\s\S]*Test Air/);
 await say("yes");
 assert.equal(created.length, 0);
 
@@ -821,7 +849,7 @@ assert.equal((await say("3 February 1990")).routedAgent, "booking_agent");
 for (const [flights, activeAgent, note] of [
   [[], "disruption_agent", /SEARCH$/],
   // The traveler now sees a new flight list, so "1" belongs to that list
-  [[{ flightNumber: "EK 1", offerId: "off_1" }], "search_agent", /SEARCH\n\n.*Reply \*replacements\*/],
+  [[{ flightNumber: "QR 1", offerId: "off_1" }], "search_agent", /SEARCH\n\n.*Reply \*replacements\*/],
 ] as Array<[Row[], string, RegExp]>) {
   reset();
   agentCalls = [];
@@ -872,7 +900,7 @@ for (const text of ["1", "option 1", "the first one", "خيار 1", "الخيا�
   assert.equal(pickOption(two, text), two[0], text);
 }
 assert.equal(pickOption(two, "الخيار الثاني"), two[1]);
-assert.equal(pickOption(two, "ek0001")?.flightNumber, "EK 0001");
+assert.equal(pickOption(two, "qr0001")?.flightNumber, "QR 0001");
 for (const text of ["10", "option 12", "option 1 or option 2", "1 bag please", "خيار 12"]) {
   assert.equal(pickOption(two, text), null, text);
 }

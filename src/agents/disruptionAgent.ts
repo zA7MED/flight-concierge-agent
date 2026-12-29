@@ -38,6 +38,10 @@ const EXTRA_STOP_PENALTY_USD = 75;
 const CABIN_DOWNGRADE_PENALTY_PER_TIER_USD = 150;
 const MISSING_BAG_COST_USD = 35; // Same estimate Agent 1 uses when Duffel has no bag price
 
+// Never offered as a replacement. Emirates (EK) cannot issue tickets in Duffel's test mode, so
+// every rebooking on it fails after about 26 s. Remove it when we switch to real tickets.
+const EXCLUDED_REBOOKING_AIRLINES = new Set(["EK"]);
+
 const DUFFEL_SEARCH_TIMEOUT_MS = 5500;
 const DUFFEL_OFFER_GET_TIMEOUT_MS = 3500;
 // Slow airlines need up to 17 s to issue a ticket, and failing ones answer after about 26 s
@@ -733,7 +737,9 @@ async function searchDuffelReplacementOffers(
 
   return {
     offerRequestId: response.data.id,
-    offers: keepBookableOffers(phoneNumber, response.data.offers ?? []),
+    offers: keepBookableOffers(phoneNumber, response.data.offers ?? []).filter(
+      (offer) => !EXCLUDED_REBOOKING_AIRLINES.has(offer.owner.iata_code ?? "")
+    ),
   };
 }
 

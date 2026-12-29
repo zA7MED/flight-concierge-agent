@@ -33,7 +33,7 @@ Built with TypeScript, Express, the OpenAI Agents SDK with Google Gemini, Duffel
 - Delays and cancellations are started from the simulator page, or with "Delay my flight" in the web chat. Airline changes are not monitored live yet.
 - WhatsApp's test number only answers phones registered with it (up to 5). Everyone else can use the web chat page, which runs the same agents.
 - The web chat accepts 8 messages a minute per chat, and only runs with a Duffel test key.
-- The web chat shows five airlines (British Airways, Iberia, Lufthansa, Air India and Duffel Airways), because most others cannot issue tickets in Duffel's test mode. The list is in `src/config/webChat.ts`.
+- The web chat shows five airlines (British Airways, Iberia, Lufthansa, Air India and Duffel Airways), because most others cannot issue tickets in Duffel's test mode. The list is in `src/config/webChat.ts`. Agent 3 also never offers Emirates as a replacement flight, on WhatsApp too, for the same reason.
 - WhatsApp only delivers a delay alert if the traveler wrote to Najm in the last 24 hours.
 
 ## Run it locally
