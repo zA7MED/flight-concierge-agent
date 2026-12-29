@@ -107,7 +107,9 @@ globalThis.fetch = async (input, init) => {
 };
 
 const { getDuffelClient } = await import("./src/config/duffel.js");
-const { runDisruptionAgent, confirmDisruptionRebooking } = await import("./src/agents/disruptionAgent.js");
+const { runDisruptionAgent, confirmDisruptionRebooking, getOrderTimeoutMs } = await import(
+  "./src/agents/disruptionAgent.js"
+);
 
 const profile = {
   id: "prof_1",
@@ -465,16 +467,26 @@ assert.equal(originalStatus(), "confirmed");
 onCreate = () => {};
 assert.equal((await confirm(event.disruptionEventId, "off_a")).code, "REBOOKED");
 
-// Timeout with no trace of an order: blocked for a person to check
-reset();
-event = await disrupt();
-onCreate = () => {
-  throw new Error("timed out");
-};
-assert.equal((await confirm(event.disruptionEventId, "off_a")).code, "ORDER_STATUS_UNKNOWN");
-onCreate = () => {};
-assert.equal((await confirm(event.disruptionEventId, "off_a")).code, "ALREADY_REBOOKED");
-assert.equal(created.length, 0);
+// Timeout or airline error with no trace of an order: blocked for a person to check
+for (const failure of [
+  new Error("timed out"),
+  { meta: { status: 502 }, errors: [{ code: "airline_internal", message: "internal_error" }] },
+]) {
+  reset();
+  event = await disrupt();
+  onCreate = () => {
+    throw failure;
+  };
+  assert.equal((await confirm(event.disruptionEventId, "off_a")).code, "ORDER_STATUS_UNKNOWN");
+  onCreate = () => {};
+  assert.equal((await confirm(event.disruptionEventId, "off_a")).code, "ALREADY_REBOOKED");
+  assert.equal(created.length, 0);
+}
+
+// Slow airlines get 30 s, or less when the steps before the order were slow
+assert.equal(getOrderTimeoutMs(1_500), 30_000);
+assert.equal(getOrderTimeoutMs(11_500), 30_000);
+assert.equal(getOrderTimeoutMs(23_500), 18_000);
 
 // Timeout, but Duffel did create the order: it is found and used
 reset();
@@ -657,6 +669,20 @@ for (const change of [
   assert.match(turn.reply, /PNR1[\s\S]*couldn't confirm that your old ticket was cancelled[\s\S]*cancel my booking OLDPNR/);
   assert.equal(originalStatus(), "rebooked");
 }
+
+// The new ticket took so long that Vercel would stop the cancellation: the traveler still gets
+// the new booking number and hears that the old ticket is not cancelled
+await startChat({ language: "en" });
+await say(numberOf("off_a"));
+refundCalls = [];
+const realNow = Date.now;
+onCreate = () => { Date.now = () => realNow() + 47_000; };
+turn = await say("confirm").finally(() => { Date.now = realNow; });
+onCreate = () => {};
+assert.equal(created.length, 1);
+assert.deepEqual(refundCalls, []);
+assert.match(turn.reply, /PNR1[\s\S]*couldn't confirm that your old ticket was cancelled/);
+assert.equal(originalStatus(), "rebooked");
 
 // Duffel refuses the new ticket: the old one is not touched, and the traveler can try again
 await startChat({ language: "en" });

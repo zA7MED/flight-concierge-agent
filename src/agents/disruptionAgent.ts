@@ -39,13 +39,19 @@ const MISSING_BAG_COST_USD = 35; // Same estimate Agent 1 uses when Duffel has n
 
 const DUFFEL_SEARCH_TIMEOUT_MS = 5500;
 const DUFFEL_OFFER_GET_TIMEOUT_MS = 3500;
-const DUFFEL_ORDER_CREATE_TIMEOUT_MS = 20000;
+// Slow airlines need up to 17 s to issue a ticket, and failing ones answer after about 26 s
+const DUFFEL_ORDER_CREATE_TIMEOUT_MS = 30_000;
 const SUPABASE_WRITE_TIMEOUT_MS = 3000;
 const GEMINI_CALL_TIMEOUT_MS = 3200;
 const WHATSAPP_SEND_TIMEOUT_MS = 3000;
 const ALERT_CLAIM_TIMEOUT_MS = 1500;
 const PENDING_DISRUPTION_TIMEOUT_MS = 2500;
 const CANCELLATION_TIMEOUT_MS = 10_000;
+const MIN_CANCELLATION_MS = 3_000;
+// Vercel stops a request after 60 s. The other 8 s are for reading the message and replying.
+const REBOOKING_BUDGET_MS = 52_000;
+// After an order timeout: look for the order at Duffel, save the attempt and block a second one
+const AFTER_ORDER_TIMEOUT_MS = DUFFEL_SEARCH_TIMEOUT_MS + 2_000 + SUPABASE_WRITE_TIMEOUT_MS;
 const ALERT_REPEAT_WINDOW_MS = 10 * 60_000;
 const SLA_TARGET_MS = 10_000;
 
@@ -2242,6 +2248,16 @@ async function releaseRebooking(
 }
 
 /**
+ * How long to wait for the ticket, so there is always time left to record an unclear result.
+ */
+export function getOrderTimeoutMs(elapsedMs: number): number {
+  return Math.min(
+    DUFFEL_ORDER_CREATE_TIMEOUT_MS,
+    REBOOKING_BUDGET_MS - AFTER_ORDER_TIMEOUT_MS - elapsedMs
+  );
+}
+
+/**
  * After a timeout, checks whether Duffel created the order anyway.
  */
 async function findOrderForEvent(disruptionEventId: string) {
@@ -2547,7 +2563,7 @@ export async function confirmDisruptionRebooking(
           passenger_count: String(ctx.passengerCount),
         },
       }),
-      DUFFEL_ORDER_CREATE_TIMEOUT_MS,
+      getOrderTimeoutMs(Date.now() - startMs),
       "Duffel orders.create"
     );
     order = response.data;
@@ -2719,11 +2735,20 @@ async function cancelOldTicket(
   if (order.flight.returnFlight) return notCancelled("It includes the return flight.");
   if (orderWarning) return notCancelled(orderWarning);
 
+  // The new ticket may have taken long. The traveler must still get its booking number.
+  const getTimeLeft = () =>
+    Math.min(
+      CANCELLATION_TIMEOUT_MS,
+      REBOOKING_BUDGET_MS - SUPABASE_WRITE_TIMEOUT_MS - (Date.now() - startMs)
+    );
+  const noTime = "There was no time left to cancel it.";
+  if (getTimeLeft() < MIN_CANCELLATION_MS) return notCancelled(noTime);
+
   try {
     const { orderCancellations } = getDuffelClient();
     const { data: quote } = await withTimeout(
       orderCancellations.create({ order_id: order.duffelOrderId }),
-      CANCELLATION_TIMEOUT_MS,
+      getTimeLeft(),
       "Duffel refund quote"
     );
     if (
@@ -2734,9 +2759,10 @@ async function cancelOldTicket(
         `The refund is now ${quote.refund_amount ?? "0"} ${quote.refund_currency ?? ""}, not ${agreed.amount} ${agreed.currency}.`
       );
     }
+    if (getTimeLeft() < MIN_CANCELLATION_MS) return notCancelled(noTime);
     const { data } = await withTimeout(
       orderCancellations.confirm(quote.id),
-      CANCELLATION_TIMEOUT_MS,
+      getTimeLeft(),
       "Duffel cancellation"
     );
     logStep(
