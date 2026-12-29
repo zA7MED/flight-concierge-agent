@@ -7,6 +7,7 @@ import {
 } from "../config/llm.js";
 import {
   getBookedOrderById,
+  getBookedOrdersByPhone,
   getSavedProfileByPhone,
   getSupabaseClient,
   saveBookedOrder,
@@ -505,16 +506,45 @@ function extractJsonObject<T>(rawText: string): T | null {
 // ---------------------------------------------------------------------------
 // Context Resolution (Read-only lookup on orders/profiles if available)
 // ---------------------------------------------------------------------------
+/**
+ * Finds the booking for an alert that came without a booking ID, e.g. from the simulator.
+ * Without it, the old ticket would stay valid after a rebooking. Returns null unless exactly
+ * one booking fits, because the wrong ticket must never be cancelled.
+ */
+async function findOrderForFlight(
+  phoneNumber: string,
+  flightNumber: string,
+  departureDate: string
+): Promise<BookedOrder | null> {
+  const wanted = normalizeFlightNumber(flightNumber);
+  const matches = (await getBookedOrdersByPhone(phoneNumber, 50)).filter(
+    ({ status, flight }) =>
+      status === "confirmed" &&
+      normalizeFlightNumber(flight.flightNumber) === wanted &&
+      flight.departureTime.slice(0, 10) === departureDate
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
 async function resolveDisruptionContext(
   input: TriggerDisruptionInput,
   logs: string[],
   startMs: number
 ): Promise<NormalizedDisruptionContext> {
+  // Orders and profiles are stored under the "whatsapp:+971..." form
+  const toStoredPhone = (phone: string) => normalizeWhatsAppNumber(phone.replace(/[\s()-]/g, ""));
+  const givenOrderId = input.orderId?.trim();
+  const givenPhone = input.phoneNumber?.trim();
+  const givenFlight = input.flightNumber?.trim();
+  const givenDate = input.departureDate?.trim();
+
   let existingOrder: BookedOrder | null = null;
-  if (input.orderId?.trim()) {
+  if (givenOrderId || (givenPhone && givenFlight && givenDate)) {
     try {
       existingOrder = await withTimeout(
-        getBookedOrderById(input.orderId.trim()),
+        givenOrderId
+          ? getBookedOrderById(givenOrderId)
+          : findOrderForFlight(toStoredPhone(givenPhone!), givenFlight!, givenDate!),
         1500,
         "Supabase order lookup"
       );
@@ -535,11 +565,8 @@ async function resolveDisruptionContext(
   }
 
   let savedProfile: SavedProfile | null = existingOrder?.passenger ?? null;
-  const rawPhone = input.phoneNumber?.trim() || existingOrder?.phoneNumber;
-  // Profiles are stored under the "whatsapp:+971..." form
-  const phoneToLookup = rawPhone
-    ? normalizeWhatsAppNumber(rawPhone.replace(/[\s()-]/g, ""))
-    : null;
+  const rawPhone = givenPhone || existingOrder?.phoneNumber;
+  const phoneToLookup = rawPhone ? toStoredPhone(rawPhone) : null;
 
   if (!savedProfile && phoneToLookup) {
     try {
@@ -632,7 +659,7 @@ async function resolveDisruptionContext(
 
   return {
     disruptionEventId: `disr_${crypto.randomUUID().slice(0, 12)}`,
-    orderId: input.orderId?.trim() || existingOrder?.id || null,
+    orderId: givenOrderId || existingOrder?.id || null,
     duffelOrderId:
       input.duffelOrderId?.trim() || existingOrder?.duffelOrderId || null,
     originalPnr:

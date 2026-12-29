@@ -695,6 +695,39 @@ onCreate = () => {};
 await say("confirm");
 assert.equal(created.length, 1);
 
+// The simulator knows no booking ID: the booking is found by phone, flight and date
+const fromSimulator = {
+  orderId: undefined,
+  phoneNumber: "+971 50 000-0001",
+  flightNumber: "ba1516",
+  originIata: "DXB",
+  destinationIata: "LHR",
+  departureDate: DAY,
+};
+await startChat({ ...fromSimulator, language: "en" });
+assert.equal(tables.disruption_events[0].order_id, "original");
+turn = await say(numberOf("off_a"));
+assert.match(turn.reply, /cancel your old ticket and you get 205\.00 USD back/);
+turn = await say("confirm");
+assert.equal(created.length, 1);
+assert.match(turn.reply, /Old ticket cancelled\. Refund: 205\.00 USD/);
+assert.equal(originalStatus(), "cancelled");
+
+// Not linked unless exactly one booking of this traveler fits
+for (const change of [
+  () => tables.orders.push({ ...tables.orders[0], id: "second" }),
+  () => (tables.orders[0].status = "cancelled"),
+  () => (tables.orders[0].phone_number = "whatsapp:+971500000009"),
+  () => (tables.orders[0].flight.flightNumber = "BA 1517"),
+  () => (tables.orders[0].flight.departureTime = "2099-01-01T05:25:00"),
+]) {
+  reset();
+  change();
+  other = await disrupt(1, { ...fromSimulator, language: "en" });
+  assert.equal(tables.disruption_events[0].order_id ?? null, null, String(change));
+  assert.equal(other.options.length, 2);
+}
+
 // Changed rules and price are both shown in Arabic, then confirmed again
 await startChat();
 await say(numberOf("off_a"));
