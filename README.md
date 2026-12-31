@@ -1,6 +1,6 @@
 # Najm (نجم): a flight assistant on WhatsApp
 
-Najm finds, books and fixes flights in one WhatsApp chat, in English and Arabic (Gulf, Egyptian and neutral). You see the full price, bags included, before you pay. If your flight is delayed or cancelled, Najm writes to you first with other flights.
+Najm saves travelers time, before and after they book. Find and book a flight in one WhatsApp chat, in English or Arabic (Gulf, Egyptian and neutral), with the full price shown before you pay. If your flight is cancelled or delayed by 2 hours or more, Najm writes to you first, offers other flights and shows your refund before anything is cancelled.
 
 **Try it in your browser:** https://flynajm.vercel.app ([status](https://flynajm.vercel.app/health))
 
@@ -9,7 +9,8 @@ Najm finds, books and fixes flights in one WhatsApp chat, in English and Arabic 
 ## What it does
 
 - **Search:** reads a normal message such as "ابي رحلة من دبي للندن بكرة الصبح مع شنطة" and shows the 2 best flights by full price, stops and time.
-- **Book:** collects the traveler's details in the chat, lets them correct mistakes, and sends a payment link. The booking number arrives on WhatsApp.
+- **Book:** collects the traveler's details in the chat, lets them correct mistakes, and sends a payment link. On that page they can also choose a seat, if the airline offers seats through Duffel, and add disruption care ($7, included in business and first class). The booking number arrives on WhatsApp.
+- **Business and first class:** shows the seat type and Wi-Fi when the airline gives them.
 - **Manage:** shows, changes or cancels a booking in the chat.
 - **Recover:** after a long delay or a cancellation, offers up to 2 other flights and rebooks after the traveler confirms.
 
@@ -29,6 +30,7 @@ Built with TypeScript, Express, the OpenAI Agents SDK with Google Gemini, Duffel
 
 ## Limits in this version
 
+- Seats: of the five web chat airlines, only Duffel Airways showed seats on Dubai flights in our tests. For the others, the page tells travelers to ask at check-in. A chosen seat does not move to a replacement flight.
 - One adult per booking. Najm says so when someone asks for more travelers or a child.
 - Delays and cancellations are started from the simulator page, or with "Delay my flight" in the web chat. Airline changes are not monitored live yet.
 - WhatsApp's test number only answers phones registered with it (up to 5). Everyone else can use the web chat page, which runs the same agents.

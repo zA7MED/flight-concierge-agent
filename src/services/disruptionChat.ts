@@ -1,6 +1,7 @@
 // src/services/disruptionChat.ts
 import {
   confirmDisruptionRebooking,
+  describeRebookingFee,
   fetchDisruptionEventById,
   quoteOldTicketRefund,
   saveUpdatedOptions,
@@ -9,7 +10,9 @@ import {
   type RecoveryOption,
   type StoredDisruptionRecord,
 } from "../agents/disruptionAgent.js";
+import { getBookedOrderById } from "../config/supabase.js";
 import type { AgentRole, AgentSessionState, SupportedLanguage } from "../types.js";
+import { formatAmount, getRebookingTotal } from "./disruptionCare.js";
 import { describeFareRules } from "./chatMessages.js";
 import {
   clearPendingDisruption,
@@ -116,21 +119,34 @@ export function formatReview(option: RecoveryOption, lang: SupportedLanguage): s
     ? ar ? "مباشرة" : "Direct"
     : ar ? `عدد التوقفات: ${option.stops}` : `${option.stops} stop(s)`;
   const bags = option.checkedBagsIncluded;
+  const total = formatAmount(getRebookingTotal(option), option.currency);
+  const feeLines = [
+    ...(option.coveredByCare
+      ? [`• ${ar ? "رسوم الخدمة: لا يوجد، ضمن رعاية تغيّر الرحلات" : "Service fee: none, your disruption care covers it"}`]
+      : option.serviceFee
+        ? [`• ${ar ? "رسوم الخدمة" : "Service fee"}: ${formatAmount(option.serviceFee, option.currency)}`]
+        : []),
+    `• *${ar ? "السعر الإجمالي" : "Total price"}: ${total}*`,
+  ];
   const lines = ar
     ? [
         `*${option.airline} (${option.flightNumber})*`,
-        `• المسار: ${option.originIata} ➔ ${option.destinationIata} (${stops})`,
-        `• الموعد: ${option.departure} ➔ ${option.arrival}`,
-        `• السعر الإجمالي: ${option.fareTotal} ${option.currency} (عدد المسافرين: ${option.passengerCount})`,
-        `• الشنط المشحونة لكل مسافر: ${bags}${missingBags > 0 ? ` ⚠️ أقل من حجزك الأصلي بعدد ${missingBags}` : ""}`,
+        `• المسار: ${option.originIata} - ${option.destinationIata} (${stops})`,
+        `• المغادرة: ${option.departure}`,
+        `• الوصول: ${option.arrival}`,
+        `• التذكرة: ${formatAmount(option.fareTotal, option.currency)} (عدد المسافرين: ${option.passengerCount})`,
+        ...feeLines,
+        `• الشنط المشحونة لكل مسافر: ${bags}${missingBags > 0 ? ` (أقل من حجزك الأصلي بعدد ${missingBags})` : ""}`,
         `• الشروط: ${describeRules(option, lang)}`,
       ]
     : [
         `*${option.airline} (${option.flightNumber})*`,
-        `• Route: ${option.originIata} ➔ ${option.destinationIata} (${stops})`,
-        `• Time: ${option.departure} ➔ ${option.arrival}`,
-        `• Total price: ${option.fareTotal} ${option.currency} for ${option.passengerCount} traveler(s)`,
-        `• Checked bags per traveler: ${bags}${missingBags > 0 ? ` ⚠️ ${missingBags} fewer than your original booking` : ""}`,
+        `• Route: ${option.originIata} to ${option.destinationIata} (${stops})`,
+        `• Departure: ${option.departure}`,
+        `• Arrival: ${option.arrival}`,
+        `• Ticket: ${formatAmount(option.fareTotal, option.currency)} for ${option.passengerCount} traveler(s)`,
+        ...feeLines,
+        `• Checked bags per traveler: ${bags}${missingBags > 0 ? ` (${missingBags} fewer than your original booking)` : ""}`,
         `• Rules: ${describeRules(option, lang)}`,
       ];
   if (option.oldTicketPlan) {
@@ -151,10 +167,12 @@ function describeChanges(
   lang: SupportedLanguage
 ): string {
   const ar = lang === "ar";
-  const lines = [ar ? "⚠️ تغير العرض، ولم نحجز أي شيء." : "⚠️ The offer changed. Nothing was booked."];
+  const lines = [ar ? "تغير العرض، ولم نحجز أي شيء." : "The offer changed. Nothing was booked."];
   if (before.fareTotal !== after.fareTotal || before.currency !== after.currency) {
     lines.push(
-      `• ${ar ? "السعر" : "Price"}: ${before.fareTotal} ${before.currency} ➔ *${after.fareTotal} ${after.currency}*`
+      ar
+        ? `• السعر الإجمالي: كان ${formatAmount(getRebookingTotal(before), before.currency)}، والآن *${formatAmount(getRebookingTotal(after), after.currency)}*`
+        : `• Total price: was ${formatAmount(getRebookingTotal(before), before.currency)}, now *${formatAmount(getRebookingTotal(after), after.currency)}*`
     );
   }
   const [oldRules, newRules] = [describeRules(before, lang), describeRules(after, lang)];
@@ -181,7 +199,7 @@ function askForNumber(count: number, lang: SupportedLanguage): string {
 
 function formatOptionList(options: RecoveryOption[], lang: SupportedLanguage): string {
   const lines = options.map(
-    (o, i) => `*${i + 1}.* ${o.airline}, ${o.departure}, ${o.fareTotal} ${o.currency}`
+    (o, i) => `*${i + 1}.* ${o.airline}, ${o.departure}, ${formatAmount(getRebookingTotal(o), o.currency)} (${describeRebookingFee(o, lang)})`
   );
   const heading = lang === "ar" ? "الرحلات البديلة:" : "Your replacement flights:";
   return [heading, ...lines, askForNumber(options.length, lang)].join("\n");
@@ -205,6 +223,7 @@ function formatSuccess(
   result: ConfirmRebookingResult,
   plan: OldTicketPlan | undefined,
   oldPnr: string | null,
+  hadSeats: boolean,
   lang: SupportedLanguage
 ): string {
   const ar = lang === "ar";
@@ -214,15 +233,22 @@ function formatSuccess(
         `• رقم الحجز الجديد (PNR): *${result.newPnr}*`,
         `• الرحلة: ${result.airline} (${result.flightNumber})`,
         `• عدد المسافرين: ${result.passengerCount}`,
-        `• الإجمالي المدفوع: ${result.totalPaid} ${result.currency}`,
+        `• الإجمالي المدفوع: ${formatAmount(result.totalPaid ?? 0, result.currency ?? "")}`,
       ]
     : [
         "Your replacement flight is booked:",
         `• New booking number (PNR): *${result.newPnr}*`,
         `• Flight: ${result.airline} (${result.flightNumber})`,
         `• Travelers: ${result.passengerCount}`,
-        `• Total paid: ${result.totalPaid} ${result.currency}`,
+        `• Total paid: ${formatAmount(result.totalPaid ?? 0, result.currency ?? "")}`,
       ];
+  if (hadSeats) {
+    lines.push(
+      ar
+        ? "• المقعد الذي اخترته كان للرحلة القديمة فقط. اطلب مقعداً جديداً عند تسجيل الوصول."
+        : "• The seat you chose was only for the old flight. Ask for a new one at check-in."
+    );
+  }
   const old = result.oldTicketCancellation;
   if (old?.status === "cancelled") {
     lines.push(
@@ -234,8 +260,8 @@ function formatSuccess(
     const pnr = oldPnr ? ` ${oldPnr}` : "";
     lines.push(
       ar
-        ? `• ⚠️ لم نتمكن من تأكيد إلغاء التذكرة القديمة بالمبلغ الذي وافقت عليه. للمحاولة مرة أخرى اكتب: الغي الحجز${pnr}`
-        : `• ⚠️ We couldn't confirm that your old ticket was cancelled for the refund you agreed to. To try again, reply: cancel my booking${pnr}`
+        ? `• لم نتمكن من تأكيد إلغاء التذكرة القديمة بالمبلغ الذي وافقت عليه. للمحاولة مرة أخرى اكتب: الغي الحجز${pnr}`
+        : `• We couldn't confirm that your old ticket was cancelled for the refund you agreed to. To try again, reply: cancel my booking${pnr}`
     );
   }
   return lines.join("\n");
@@ -396,8 +422,13 @@ async function confirmStagedOption(
   });
 
   if (result.success) {
-    await clearPendingDisruption(session.phoneNumber).catch(() => undefined);
-    return finish(formatSuccess(result, plan, record.context.originalPnr, lang));
+    const { orderId, originalPnr } = record.context;
+    const [oldOrder] = await Promise.all([
+      orderId ? getBookedOrderById(orderId).catch(() => null) : null,
+      clearPendingDisruption(session.phoneNumber).catch(() => undefined),
+    ]);
+    const hadSeats = Boolean(oldOrder?.flight.seats?.length);
+    return finish(formatSuccess(result, plan, originalPnr, hadSeats, lang));
   }
 
   if (result.code === "CONFIRMATION_REQUIRED") {

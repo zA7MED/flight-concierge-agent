@@ -1,11 +1,13 @@
 // src/tools/bookingTools.ts
 import crypto from "node:crypto";
+import type { SeatMap } from "@duffel/api/types";
 import { tool, type RunContext } from "@openai/agents";
 import { z } from "zod";
 import {
   getDuffelClient,
   getDuffelErrorInfo,
   getDuffelOfferById,
+  getDuffelSeatMaps,
 } from "../config/duffel.js";
 import {
   createCheckoutSession,
@@ -24,6 +26,8 @@ import {
 } from "../services/offerRefresh.js";
 import { resolveReplyVoice } from "../services/arabicDialect.js";
 import { settleFailedCheckouts } from "../services/checkoutRecovery.js";
+import { buildSeatMaps, type SeatOffer } from "../services/seatSelection.js";
+import { asksForSeat } from "../services/travelerEvidence.js";
 import {
   askForTravelerDetails,
   askToCheckTravelerDetails,
@@ -36,7 +40,12 @@ import {
   getMissingPassengerFields,
   type TravelerDetails,
 } from "../services/travelerDetails.js";
-import { getRefundFee, selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
+import {
+  getRefundFee,
+  getServiceFee,
+  isPremiumCabin,
+  selectCheckedBags,
+} from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
   BookedOrder,
@@ -76,12 +85,12 @@ export interface BookingAgentContext extends AgentSessionState {
 }
 
 const CHECKOUT_LINK_TTL_MS = 15 * 60 * 1000;
+const SEAT_CHECK_TIMEOUT_MS = 4_000;
 
-export interface DuffelOfferLike extends BaggageOffer {
+export interface DuffelOfferLike extends SeatOffer {
   id: string;
   expires_at: string;
   total_amount: string;
-  total_currency: string;
   passenger_identity_documents_required?: boolean;
   conditions?: {
     refund_before_departure?: {
@@ -116,6 +125,7 @@ export interface BookingToolDeps {
   ) => Promise<SelectionResult>;
   saveProfile: (profile: SavedProfile) => Promise<SavedProfile>;
   getDuffelOfferById: (offerId: string) => Promise<DuffelOfferLike>;
+  getSeatMaps: (offerId: string) => Promise<SeatMap[]>;
   getSavedProfileByPhone: (phoneNumber: string) => Promise<SavedProfile | null>;
   createCheckoutSession: (checkout: CheckoutSession) => Promise<CheckoutSession>;
   upsertSession: (session: AgentSessionState) => Promise<AgentSessionState>;
@@ -135,6 +145,7 @@ const defaultDeps: BookingToolDeps = {
     resolveSelectedFlight(flight, criteria, createOfferSource(phoneNumber)),
   saveProfile,
   getDuffelOfferById,
+  getSeatMaps: (offerId) => getDuffelSeatMaps(offerId, SEAT_CHECK_TIMEOUT_MS),
   getSavedProfileByPhone,
   createCheckoutSession,
   upsertSession,
@@ -246,6 +257,24 @@ async function refreshSelection(
   };
 }
 
+/**
+ * Reads the live offer, and whether the checkout page can show its seats. The seat check never
+ * blocks a booking; seatsOffered is undefined when the airline did not answer in time.
+ */
+async function getLiveOffer(
+  offerId: string,
+  deps: BookingToolDeps
+): Promise<{ liveOffer: DuffelOfferLike; seatsOffered: boolean | undefined }> {
+  const [liveOffer, seatMaps] = await Promise.all([
+    deps.getDuffelOfferById(offerId),
+    deps.getSeatMaps(offerId).catch(() => null),
+  ]);
+  return {
+    liveOffer,
+    seatsOffered: seatMaps ? buildSeatMaps(seatMaps, liveOffer).length > 0 : undefined,
+  };
+}
+
 function findSelectedFlight(
   session: BookingAgentContext | undefined,
   offerId: string | null,
@@ -349,6 +378,7 @@ export interface GetOfferDetailsResult {
   flightSummary?: RankedFlight;
   trueCost?: RankedFlight["trueCost"];
   requestedCheckedBags?: number;
+  seatChoice?: string;
   extraBagsUnavailable?: boolean;
   priceChange?: PriceChange;
   alternatives?: RankedFlight[];
@@ -396,6 +426,15 @@ function describeAlternatives(session: BookingAgentContext, flights: RankedFligh
   );
 }
 
+function describeSeatChoice(seatsOffered: boolean | undefined): string {
+  if (seatsOffered === undefined) {
+    return "Unknown. The payment page shows the seats if this airline offers them; if not, they ask at check-in.";
+  }
+  return seatsOffered
+    ? "Available: the traveler picks the seat on the payment page, before paying."
+    : "Not available here for this flight: the traveler asks the airline at check-in.";
+}
+
 export async function executeGetOfferDetails(
   input: { offerId: string | null; optionRank: number | null },
   session: BookingAgentContext | undefined,
@@ -428,8 +467,9 @@ export async function executeGetOfferDetails(
 
   const selected = checked.flight;
   let liveOffer: DuffelOfferLike;
+  let seatsOffered: boolean | undefined;
   try {
-    liveOffer = await deps.getDuffelOfferById(selected.offerId);
+    ({ liveOffer, seatsOffered } = await getLiveOffer(selected.offerId, deps));
   } catch (err) {
     return {
       valid: false,
@@ -499,6 +539,7 @@ export async function executeGetOfferDetails(
     flightSummary: selected,
     trueCost: selected.trueCost,
     requestedCheckedBags: requestedBags,
+    seatChoice: describeSeatChoice(seatsOffered),
     extraBagsUnavailable,
     ...(checked.status === "price_changed" ? { priceChange: checked.priceChange } : {}),
     fareRules: detailedFareRules,
@@ -580,8 +621,9 @@ export async function executeCreateCheckoutLink(
   const selected = checked.flight;
   const now = deps.nowMs();
   let liveOffer: DuffelOfferLike;
+  let seatsOffered: boolean | undefined;
   try {
-    liveOffer = await deps.getDuffelOfferById(selected.offerId);
+    ({ liveOffer, seatsOffered } = await getLiveOffer(selected.offerId, deps));
   } catch (err) {
     return {
       created: false,
@@ -630,8 +672,11 @@ export async function executeCreateCheckoutLink(
     liveOffer.conditions?.refund_before_departure,
     liveOffer.total_currency
   );
+  const { baseFare, currency } = selected.trueCost;
+  const feeWithoutBags = getServiceFee(baseFare, currency, 0, isPremiumCabin(liveOffer));
   const snapshotFlight: RankedFlight = {
     ...selected,
+    ...(seatsOffered === undefined ? {} : { seatsOffered }),
     ...(dropExtraBags
       ? {
           requestedCheckedBags: selected.checkedBagsIncluded,
@@ -639,10 +684,8 @@ export async function executeCreateCheckoutLink(
             ...selected.trueCost,
             mandatoryBagFee: 0,
             bagFeeEstimated: false,
-            totalTrueCost:
-              Math.round(
-                (selected.trueCost.totalTrueCost - selected.trueCost.mandatoryBagFee) * 100
-              ) / 100,
+            conciergeFee: feeWithoutBags,
+            totalTrueCost: Math.round((baseFare + feeWithoutBags) * 100) / 100,
           },
         }
       : { requestedCheckedBags: requestedBags }),
@@ -689,7 +732,8 @@ export async function executeCreateCheckoutLink(
     replyText: formatCheckoutLink(
       saved,
       profile,
-      resolveReplyVoice(session)
+      resolveReplyVoice(session),
+      asksForSeat(session.userMessages ?? [])
     ),
     safetyNotice:
       "NO ORDER HAS BEEN CREATED YET. Ticket issuance happens strictly after the traveler opens checkoutUrl and clicks Confirm & Pay.",
@@ -912,6 +956,10 @@ export async function executeGetMyBookings(
       departureTime: o.flight.departureTime,
       arrivalTime: o.flight.arrivalTime,
       returnFlight: o.flight.returnFlight ?? null,
+      seats: o.flight.seats?.map(({ designator, originIata, destinationIata }) =>
+        `${designator} (${originIata}-${destinationIata})`
+      ) ?? [],
+      disruptionCare: Boolean(o.flight.disruptionCare),
       totalPaid: o.totalPaid,
       currency: o.currency,
       fareRules: o.flight.fareRules,

@@ -3,11 +3,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Router, type Request, type Response } from "express";
-import type { CreateOrder, CreateOrderPassenger } from "@duffel/api/types";
+import type { CreateOrder, CreateOrderPassenger, SeatMap } from "@duffel/api/types";
 import {
   getDuffelClient,
   getDuffelErrorInfo,
   getDuffelOfferById,
+  getDuffelSeatMaps,
 } from "../config/duffel.js";
 import {
   getBookedOrdersByPhone,
@@ -34,9 +35,17 @@ import {
   type CheckoutRecoveryDeps,
   type DuffelCreatedOrderLike,
 } from "../services/checkoutRecovery.js";
-import { formatBookingConfirmation, formatTripExtras } from "../services/chatMessages.js";
+import { formatBookingConfirmation } from "../services/chatMessages.js";
+import { getCarePrice, withDisruptionCare } from "../services/disruptionCare.js";
+import {
+  buildSeatMaps,
+  getSeatFee,
+  selectSeats,
+  withSeats,
+  type SeatOffer,
+} from "../services/seatSelection.js";
 import { appendConversationTurn } from "../services/sessionHistory.js";
-import { selectCheckedBags, type BaggageOffer } from "../services/trueCostRanker.js";
+import { selectCheckedBags } from "../services/trueCostRanker.js";
 import type {
   AgentSessionState,
   BookedOrder,
@@ -59,14 +68,14 @@ function resolveCheckoutHtmlPath(): string {
 }
 
 const ORDER_TIMEOUT_MS = 30_000;
+const SEAT_MAP_TIMEOUT_MS = 10_000;
+const MAX_SEATS = 8; // One per flight of the trip
 
-export interface DuffelLiveOfferForOrder extends BaggageOffer {
+export interface DuffelLiveOfferForOrder extends SeatOffer {
   id: string;
   expires_at: string;
   total_amount: string;
-  total_currency: string;
   passenger_identity_documents_required?: boolean;
-  passengers: Array<{ id: string }>;
 }
 
 export interface CheckoutRouteDeps extends CheckoutRecoveryDeps {
@@ -74,11 +83,13 @@ export interface CheckoutRouteDeps extends CheckoutRecoveryDeps {
   switchCheckoutSessionStatus: (
     sessionId: string,
     from: CheckoutSession["status"],
-    to: CheckoutSession["status"]
+    to: CheckoutSession["status"],
+    flightSummary?: CheckoutSession["flightSummary"]
   ) => Promise<boolean>;
   getOrCreateSession: (phoneNumber: string) => Promise<AgentSessionState>;
   upsertSession: (session: AgentSessionState) => Promise<AgentSessionState>;
   getDuffelOfferById: (offerId: string) => Promise<DuffelLiveOfferForOrder>;
+  getSeatMaps: (offerId: string) => Promise<SeatMap[]>;
   createDuffelOrder: (payload: CreateOrder) => Promise<DuffelCreatedOrderLike>;
   sendWhatsApp: (to: string, body: string) => Promise<SendWhatsAppResult>;
 }
@@ -94,6 +105,7 @@ const defaultDeps: CheckoutRouteDeps = {
   getBookedOrdersByPhone,
   getDuffelOfferById: async (offerId: string) =>
     await getDuffelOfferById(offerId),
+  getSeatMaps: (offerId) => getDuffelSeatMaps(offerId, SEAT_MAP_TIMEOUT_MS),
   createDuffelOrder: async (payload: CreateOrder) => {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -141,6 +153,22 @@ function isDuffelExpiredError(err: unknown): boolean {
   );
 }
 
+function isPastExpiry(checkout: CheckoutSession, now: number): boolean {
+  return (
+    checkout.status === "expired" ||
+    Date.parse(checkout.expiresAt) <= now ||
+    Date.parse(checkout.flightSummary.offerExpiresAt) <= now
+  );
+}
+
+/** The seats picked on the page. Null when the request is malformed. */
+function readSeatServiceIds(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_SEATS) return null;
+  const ids = value.filter((id): id is string => typeof id === "string" && id !== "");
+  return ids.length === value.length && new Set(ids).size === ids.length ? ids : null;
+}
+
 /**
  * Explains in the traveler's language what went wrong.
  */
@@ -152,6 +180,14 @@ const CHECKOUT_ERRORS = {
   bags_unavailable: {
     en: "The airline no longer sells the extra bag for this flight, so nothing was booked. Message me in the chat for other options.",
     ar: "لم تعد شركة الطيران توفر الشنطة الإضافية لهذه الرحلة، ولم يتم حجز أي شيء. راسلني في المحادثة لخيارات أخرى.",
+  },
+  seat_unavailable: {
+    en: "That seat is no longer available at this price, so nothing was booked. Choose another seat, or continue without one.",
+    ar: "لم يعد هذا المقعد متاحاً بهذا السعر، ولم يتم حجز أي شيء. اختر مقعداً آخر أو تابع بدون اختيار مقعد.",
+  },
+  total_changed: {
+    en: "The total changed, so nothing was booked. Check the new total and try again.",
+    ar: "تغيّر السعر الإجمالي، ولم يتم حجز أي شيء. راجع السعر الجديد وحاول مرة أخرى.",
   },
   expired: {
     en: "This link has expired and nothing was booked. Message me in the chat for the latest prices.",
@@ -345,13 +381,7 @@ export function createCheckoutRouter(
         return;
       }
 
-      const now = deps.nowMs();
-      const sessionExpired =
-        checkout.status === "expired" ||
-        Date.parse(checkout.expiresAt) <= now ||
-        Date.parse(checkout.flightSummary.offerExpiresAt) <= now;
-
-      if (sessionExpired) {
+      if (isPastExpiry(checkout, deps.nowMs())) {
         if (checkout.status !== "expired") {
           await deps
             .updateCheckoutSessionStatus(checkout.sessionId, "expired")
@@ -370,7 +400,9 @@ export function createCheckoutRouter(
         status: checkout.status,
         language,
         expiresAt: checkout.expiresAt,
-        flightSummary: checkout.flightSummary,
+        // Extras stay saved after a refused payment; the traveler picks them again
+        flightSummary: withDisruptionCare(withSeats(checkout.flightSummary, []), false),
+        carePrice: getCarePrice(checkout.flightSummary.trueCost.currency),
         passenger: profile
           ? {
               fullName: `${profile.givenName} ${profile.familyName}`,
@@ -387,15 +419,44 @@ export function createCheckoutRouter(
   });
 
   /**
+   * Returns the seats that can be picked, with our fee in the price. Choosing a seat is
+   * optional, so any problem just returns no flights and the page hides the seat map.
+   */
+  router.get("/api/checkout/:token/seats", async (req: Request, res: Response) => {
+    try {
+      const checkout = await deps.getCheckoutSessionByToken(getParamString(req.params.token));
+      if (!checkout || checkout.status !== "pending" || isPastExpiry(checkout, deps.nowMs())) {
+        res.status(200).json({ flights: [] });
+        return;
+      }
+      const [offer, seatMaps] = await Promise.all([
+        deps.getDuffelOfferById(checkout.offerId),
+        deps.getSeatMaps(checkout.offerId),
+      ]);
+      res.status(200).json({
+        currency: offer.total_currency,
+        feePerSeat: getSeatFee(offer.total_currency),
+        flights: buildSeatMaps(seatMaps, offer),
+      });
+    } catch (err) {
+      console.error(`[CheckoutRoutes] Seat maps failed: ${getDuffelErrorInfo(err).message}`);
+      res.status(200).json({ flights: [] });
+    }
+  });
+
+  /**
    * HARD SAFETY WALL ENDPOINT:
    * Triggered ONLY by explicit human click on "Confirm & Pay" in public/checkout.html.
-   * Calls Duffel POST /air/orders, persists PNR in Supabase, and sends WhatsApp confirmation + Phase 2 upsell teaser.
+   * Calls Duffel POST /air/orders, persists PNR in Supabase, and sends the confirmation to the chat.
    */
   router.post("/api/confirm-booking", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       token?: unknown;
       acceptFareRules?: unknown;
       simulated3dsApproved?: unknown;
+      seatServiceIds?: unknown;
+      disruptionCare?: unknown;
+      expectedTotal?: unknown; // The total on the page, required when an extra is picked
     };
 
     const token = typeof body.token === "string" ? body.token.trim() : "";
@@ -411,6 +472,18 @@ export function createCheckoutRouter(
       });
       return;
     }
+
+    const seatServiceIds = readSeatServiceIds(body.seatServiceIds);
+    if (!seatServiceIds) {
+      res.status(400).json({ error: "Invalid 'seatServiceIds'." });
+      return;
+    }
+
+    if (body.disruptionCare !== undefined && typeof body.disruptionCare !== "boolean") {
+      res.status(400).json({ error: "Invalid 'disruptionCare'." });
+      return;
+    }
+    const wantsCare = body.disruptionCare === true;
 
     let language: SupportedLanguage = "en";
     try {
@@ -453,13 +526,7 @@ export function createCheckoutRouter(
       }
 
       // Expiry guard
-      const now = deps.nowMs();
-      const isExpired =
-        checkout.status === "expired" ||
-        Date.parse(checkout.expiresAt) <= now ||
-        Date.parse(checkout.flightSummary.offerExpiresAt) <= now;
-
-      if (isExpired) {
+      if (isPastExpiry(checkout, deps.nowMs())) {
         if (checkout.status !== "expired") {
           await deps.updateCheckoutSessionStatus(checkout.sessionId, "expired");
         }
@@ -519,17 +586,42 @@ export function createCheckoutRouter(
         return;
       }
 
+      // Seats are priced again from the live map, and must match the total on the page
+      const seats =
+        seatServiceIds.length > 0
+          ? selectSeats(
+              await deps.getSeatMaps(checkout.offerId).catch(() => []),
+              liveOffer,
+              seatServiceIds
+            )
+          : { services: [], airlineCost: 0, seats: [] };
+      const flightToBook = withDisruptionCare(withSeats(agreed, seats?.seats ?? []), wantsCare);
+      const totalChanged =
+        (seatServiceIds.length > 0 || wantsCare) &&
+        !(Math.abs(flightToBook.trueCost.totalTrueCost - Number(body.expectedTotal)) < 0.01);
+      if (!seats || totalChanged) {
+        const reason = seatServiceIds.length > 0 ? "seat_unavailable" : "total_changed";
+        res.status(409).json({ reason, error: CHECKOUT_ERRORS[reason][language] });
+        return;
+      }
+
       const orderPayload = buildDuffelOrderPayload(
         liveOffer,
         checkout,
         profile,
-        bags.services,
-        liveAmount
+        [...bags.services, ...seats.services],
+        liveAmount + seats.airlineCost
       );
 
-      // "failed" blocks every other click until this order is known to have succeeded
+      // "failed" blocks every other click until this order is known to have succeeded. The
+      // extras are saved with it, so an interrupted payment is still recorded correctly.
       if (
-        !(await deps.switchCheckoutSessionStatus(checkout.sessionId, checkout.status, "failed"))
+        !(await deps.switchCheckoutSessionStatus(
+          checkout.sessionId,
+          checkout.status,
+          "failed",
+          flightToBook
+        ))
       ) {
         res.status(409).json({ error: CHECKOUT_ERRORS.in_progress[language] });
         return;
@@ -566,7 +658,12 @@ export function createCheckoutRouter(
         duffelOrder = existing;
       }
 
-      const bookedOrder = buildBookedOrder(checkout, duffelOrder, profile, deps.nowMs());
+      const bookedOrder = buildBookedOrder(
+        { ...checkout, flightSummary: flightToBook },
+        duffelOrder,
+        profile,
+        deps.nowMs()
+      );
 
       // The ticket exists now, so a database problem must not look like a failed booking
       let savedOrder = bookedOrder;
@@ -584,19 +681,14 @@ export function createCheckoutRouter(
       }
 
       const confirmationMsg = formatBookingConfirmation(savedOrder, language);
-      const upsellMsg = formatTripExtras(savedOrder.flight.destinationIata, language);
 
       const waTicketResult = await deps.sendWhatsApp(
         checkout.phoneNumber,
         confirmationMsg
       );
-      const waUpsellResult = await deps.sendWhatsApp(
-        checkout.phoneNumber,
-        upsellMsg
-      );
 
       console.info(
-        `[CheckoutRoutes] Issued PNR=${savedOrder.bookingReferencePNR} duffelOrderId=${savedOrder.duffelOrderId} orderId=${savedOrder.id} waTicket=${waTicketResult.sent} waUpsell=${waUpsellResult.sent}`
+        `[CheckoutRoutes] Issued PNR=${savedOrder.bookingReferencePNR} duffelOrderId=${savedOrder.duffelOrderId} orderId=${savedOrder.id} waTicket=${waTicketResult.sent}`
       );
 
       res.status(200).json({
@@ -611,8 +703,6 @@ export function createCheckoutRouter(
           flight: savedOrder.flight,
         },
         whatsappDelivered: waTicketResult.sent,
-        upsellDelivered: waUpsellResult.sent,
-        upsellMessage: upsellMsg,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

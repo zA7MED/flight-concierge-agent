@@ -375,11 +375,12 @@ export async function updateCheckoutSessionStatus(
 export async function switchCheckoutSessionStatus(
   sessionId: string,
   from: CheckoutSession["status"],
-  to: CheckoutSession["status"]
+  to: CheckoutSession["status"],
+  flightSummary?: CheckoutSession["flightSummary"]
 ): Promise<boolean> {
   const { data, error } = await getSupabaseClient()
     .from("checkout_sessions")
-    .update({ status: to })
+    .update({ status: to, ...(flightSummary ? { flight_summary: flightSummary } : {}) })
     .eq("session_id", sessionId)
     .eq("status", from)
     .select("session_id");

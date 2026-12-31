@@ -17,6 +17,19 @@ function findTimes(text: string): string[] {
   ].map(([, hour, minute]) => `${Number(hour)}:${minute}`);
 }
 
+/**
+ * Finds a link the model made up. Real payment links end in a 32-character code and come from
+ * a tool, so every link in a reply must already be in `known` (earlier chat and tool results).
+ */
+export function hasInventedLink(reply: string, known: string): boolean {
+  const links = reply.match(/https?:\/\/[^\s)*\]]+|\S*\/checkout\/[^\s)*\]]*/g) ?? [];
+  return links.some((link) => {
+    const url = link.replace(/[.,،؛;:!?]+$/, "");
+    const code = url.split("/checkout/")[1];
+    return !known.includes(url) || (code !== undefined && !/^[\w-]{32}$/.test(code));
+  });
+}
+
 function getLegs(flight: RankedFlight) {
   return flight.returnFlight ? [flight, flight.returnFlight] : [flight];
 }

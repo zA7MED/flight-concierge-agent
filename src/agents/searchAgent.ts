@@ -17,12 +17,15 @@ import {
 import {
   ALL_TRIP_QUESTIONS,
   askForTripDetails,
+  CARE_FACTS,
+  explainSeatChoice,
   findAskedTripDetails,
   formatFlightOptions,
   formatSelectedFlight,
 } from "../services/chatMessages.js";
 import { runWithGeminiFallback } from "../services/geminiFallback.js";
 import { findWrongTimes } from "../services/replyCheck.js";
+import { asksForSeat } from "../services/travelerEvidence.js";
 import {
   askTripDetailsTool,
   getSavedProfileTool,
@@ -222,6 +225,9 @@ CORE RESPONSIBILITIES:
    - "لدبي" or "to Dubai" is a destination, not an origin. Never take the origin from the traveler's nationality, profile, or an earlier trip to a different place.
    - If search_true_cost_flights returns details_not_given, follow its instruction.
    - You can only search and book for 1 adult at a time. If they ask for more travelers or a child, still search; they are told the limit for you. If they ask about it later, say prices are for 1 adult, other adults can book from their own chat, and you can't book for children yet. Never multiply a price.
+   - Seats: the traveler picks a seat on the payment page, just before paying, if that airline offers it there. If not, they ask at check-in. When they only ask about seats, answer that in one or two short sentences without calling a tool. When they give trip details too, search as usual; the seat answer is added for you. Never promise a seat or a seat price, and never say you saved their choice. For a ticket already booked, say they ask the airline with their booking number, or at check-in.
+   - ${CARE_FACTS}
+   - Najm does not sell hotels, eSIMs or airport services. If asked, say so in one sentence. Never offer or promise them.
 4. After a search:
    - When flights are found, the options are sent to the traveler for you.
    - If the tool returned an error, say the search had a temporary problem and ask them to try again. Do not say there are no flights, and do not offer flights from an earlier search.
@@ -318,6 +324,11 @@ export async function runSearchAgentTurn(
         : session.lastRankedFlights.length > 0
           ? formatFlightOptions(session.lastRankedFlights, bags, voice)
           : askForTripDetails(ALL_TRIP_QUESTIONS, voice);
+    }
+    // The model often sends travelers to the airline's website, so the answer is fixed
+    const usedTool = result.newItems.some((item) => item.type === "tool_call_item");
+    if (!usedTool && asksForSeat([userMessage])) {
+      reply = explainSeatChoice(resolveReplyVoice(session), session.latestOrderId !== null);
     }
     // A reply written by a tool is not in the model's history yet
     const isInHistory = getBotMessagesNewestFirst(result.history)[0] === reply;

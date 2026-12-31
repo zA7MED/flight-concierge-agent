@@ -152,6 +152,7 @@ function buildScenarioFixture(testId: string): ScenarioFixture {
           penalty_currency: "USD",
         },
       },
+      passengers: [{ id: "pas_1" }],
       slices: [],
       available_services: [],
     },
@@ -168,6 +169,7 @@ function buildScenarioFixture(testId: string): ScenarioFixture {
           penalty_currency: "USD",
         },
       },
+      passengers: [{ id: "pas_1" }],
       slices: [],
       available_services: [],
     },
@@ -190,6 +192,7 @@ function buildScenarioFixture(testId: string): ScenarioFixture {
       }
       return found;
     },
+    getSeatMaps: async () => [],
     getSavedProfileByPhone: async () =>
       isMissingInfoCase ? null : structuredClone(MOCK_PROFILE),
     createCheckoutSession: async (c) => {

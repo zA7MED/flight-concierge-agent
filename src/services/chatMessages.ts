@@ -2,6 +2,7 @@
 // Fixed chat messages, written in code so they are always short, complete and exact.
 import type {
   BookedOrder,
+  CabinComfort,
   CheckoutSession,
   RankedFlight,
   ReturnFlight,
@@ -9,6 +10,7 @@ import type {
   SupportedLanguage,
 } from "../types.js";
 import type { ReplyVoice } from "./arabicDialect.js";
+import { CARE_PRICE_USD } from "./disruptionCare.js";
 import type { TravelerDetailField } from "./travelerDetails.js";
 
 type Texts = Record<ReplyVoice, string>;
@@ -284,6 +286,30 @@ export function addOneAdultNotice(reply: string, voice: ReplyVoice): string {
   return `${ONE_ADULT_ONLY[voice]}\n\n${reply}`;
 }
 
+const SEAT_CHOICE: Texts = {
+  en: "You choose your seat on the payment page, just before you pay. Some airlines don't offer this online. With those, ask for your seat at check-in.",
+  ar: "تختار مقعدك في صفحة الدفع، قبل أن تدفع مباشرة. بعض شركات الطيران لا توفر ذلك عبر الإنترنت، وعندها اطلب مقعدك عند تسجيل الوصول.",
+  gulf: "تختار مقعدك في صفحة الدفع، قبل ما تدفع على طول. بعض شركات الطيران ما توفر هالشي أونلاين، ووقتها اطلب مقعدك عند تسجيل الوصول.",
+  egyptian: "هتختار الكرسي في صفحة الدفع، قبل ما تدفع على طول. فيه شركات طيران مش بتوفر ده أونلاين، ساعتها اطلب الكرسي عند تسجيل الوصول.",
+};
+
+const SEAT_AFTER_BOOKING: Texts = {
+  en: "For a ticket you already have, ask the airline or ask at check-in.",
+  ar: "للتذكرة المحجوزة مسبقاً، اطلب المقعد من شركة الطيران أو عند تسجيل الوصول.",
+  gulf: "للتذكرة اللي حجزتها من قبل، اطلب المقعد من شركة الطيران أو عند تسجيل الوصول.",
+  egyptian: "للتذكرة اللي حجزتها قبل كده، اطلب الكرسي من شركة الطيران أو عند تسجيل الوصول.",
+};
+
+/** Answers a question about choosing seats. */
+export function explainSeatChoice(voice: ReplyVoice, hasBooking: boolean): string {
+  return hasBooking ? `${SEAT_CHOICE[voice]}\n\n${SEAT_AFTER_BOOKING[voice]}` : SEAT_CHOICE[voice];
+}
+
+/** Answers a seat request that came together with the trip details. */
+export function addSeatNotice(reply: string, voice: ReplyVoice): string {
+  return `${SEAT_CHOICE[voice]}\n\n${reply}`;
+}
+
 export function describeFareRules(
   rules: RankedFlight["fareRules"],
   language: SupportedLanguage
@@ -318,13 +344,39 @@ function describeLeg(leg: RankedFlight | ReturnFlight, language: SupportedLangua
         `المغادرة: ${moment(leg.departureTime)}`,
         `الوصول: ${moment(leg.arrivalTime)}`,
         `المدة: ${duration}، ${stops}`,
+        ...describeComfort(leg, language),
       ]
     : [
         `${leg.originIata} to ${leg.destinationIata}`,
         `Departure: ${moment(leg.departureTime)}`,
         `Arrival: ${moment(leg.arrivalTime)}`,
         `Duration: ${duration}, ${stops}`,
+        ...describeComfort(leg, language),
       ];
+}
+
+const SEAT_TYPES: Record<
+  NonNullable<CabinComfort["seat"]>,
+  Record<SupportedLanguage, string>
+> = {
+  recliner: { en: "recliner, not a flat bed", ar: "مقعد قابل للإمالة، وليس سريراً مسطحاً" },
+  angle_flat: { en: "nearly flat bed", ar: "سرير شبه مسطح" },
+  lie_flat: { en: "flat bed", ar: "سرير مسطح بالكامل" },
+  private_suite: { en: "private suite", ar: "جناح خاص" },
+};
+
+/** The seat and Wi-Fi of a business or first class flight. */
+function describeComfort(leg: RankedFlight | ReturnFlight, language: SupportedLanguage): string[] {
+  const { seat, wifi } = leg.comfort ?? {};
+  const ar = language === "ar";
+  const longest = leg.stops > 0 ? (ar ? " (في أطول رحلة)" : " (on the longest flight)") : "";
+  const lines: string[] = [];
+  if (seat) lines.push(`${ar ? "المقعد" : "Seat"}: ${SEAT_TYPES[seat][language]}${longest}`);
+  if (wifi) {
+    const cost = wifi === "free" ? (ar ? "مجاني" : "free") : ar ? "مدفوع" : "paid";
+    lines.push(`${ar ? "الواي فاي" : "Wi-Fi"}: ${cost}${longest}`);
+  }
+  return lines;
 }
 
 // Duffel gives a weight for some bags sold separately, but never for included ones
@@ -391,7 +443,11 @@ function describeFlight(
   const language = getLanguage(voice);
   const ar = language === "ar";
   const rules = `${ar ? "الشروط" : "Rules"}: ${describeFareRules(flight.fareRules, language)}`;
-  const details = [...describeBags(flight, requestedBags, voice), rules];
+  const details = [
+    ...describeBags(flight, requestedBags, voice),
+    rules,
+    ...(flight.disruptionCare ? [ar ? "رعاية تغيّر الرحلات: مشمولة" : "Disruption care: included"] : []),
+  ];
   const back = flight.returnFlight;
   if (!back) {
     return [
@@ -500,25 +556,22 @@ const PAY_INSTRUCTION: Texts = {
   egyptian: "الحجز لسه ماتمش. عشان تدفع والتذكرة تطلع، افتح الرابط واضغط *تأكيد والدفع*:",
 };
 
+const LINK_FAILED: Texts = {
+  en: "I couldn't create the payment link, and nothing is booked. Please send me the option number again.",
+  ar: "تعذر إنشاء رابط الدفع، ولم يتم حجز أي شيء. أرسل لي رقم الخيار مرة أخرى من فضلك.",
+  gulf: "ما قدرت أسوي رابط الدفع، وما تم حجز أي شي. ارسل لي رقم الخيار مرة ثانية لو سمحت.",
+  egyptian: "معرفتش أعمل رابط الدفع، ومفيش حاجة اتحجزت. ابعتلي رقم الاختيار تاني لو سمحت.",
+};
+
+export function explainLinkFailed(voice: ReplyVoice): string {
+  return LINK_FAILED[voice];
+}
+
 const LINK_EXPIRY: Record<ReplyVoice, (time: string) => string> = {
   en: (time) => `The link works until ${time} Dubai time.`,
   ar: (time) => `الرابط صالح حتى ${time} بتوقيت دبي.`,
   gulf: (time) => `الرابط شغال لين ${time} بتوقيت دبي.`,
   egyptian: (time) => `الرابط شغال لحد ${time} بتوقيت دبي.`,
-};
-
-const CITY_NAMES: Record<string, Record<SupportedLanguage, string>> = {
-  LHR: { en: "London", ar: "لندن" },
-  LGW: { en: "London", ar: "لندن" },
-  DXB: { en: "Dubai", ar: "دبي" },
-  AUH: { en: "Abu Dhabi", ar: "أبوظبي" },
-  RUH: { en: "Riyadh", ar: "الرياض" },
-  JED: { en: "Jeddah", ar: "جدة" },
-  DOH: { en: "Doha", ar: "الدوحة" },
-  CAI: { en: "Cairo", ar: "القاهرة" },
-  IST: { en: "Istanbul", ar: "إسطنبول" },
-  CDG: { en: "Paris", ar: "باريس" },
-  KWI: { en: "Kuwait", ar: "الكويت" },
 };
 
 /** Sent after the airline has issued the ticket. Shows every flight of the trip. */
@@ -529,6 +582,12 @@ export function formatBookingConfirmation(
   const ar = language === "ar";
   const { flight, passenger } = order;
   const back = flight.returnFlight;
+  const seats = flight.seats ?? [];
+  const seatList = seats
+    .map(({ designator, originIata, destinationIata }) =>
+      seats.length > 1 ? `${designator} (${originIata}-${destinationIata})` : designator
+    )
+    .join(ar ? "، " : ", ");
   const flightNumber = (number: string) => `${ar ? "رقم الرحلة" : "Flight number"}: ${number}`;
   return [
     `*${ar ? "تم حجز رحلتك" : "Your flight is booked"}*`,
@@ -536,6 +595,10 @@ export function formatBookingConfirmation(
       `${ar ? "رقم الحجز" : "Booking number"}: *${order.bookingReferencePNR}*`,
       `${ar ? "المسافر" : "Traveler"}: ${passenger.givenName} ${passenger.familyName}`,
       `${ar ? "شركة الطيران" : "Airline"}: ${flight.airlineName}`,
+      ...(seatList ? [`${ar ? "المقعد" : seats.length > 1 ? "Seats" : "Seat"}: ${seatList}`] : []),
+      ...(flight.disruptionCare
+        ? [ar ? "رعاية تغيّر الرحلات: مشمولة" : "Disruption care: included"]
+        : []),
       `${ar ? "الإجمالي" : "Total"}: ${order.totalPaid.toFixed(2)} ${order.currency}`,
     ]),
     "",
@@ -555,22 +618,36 @@ export function formatBookingConfirmation(
   ].join("\n");
 }
 
-/** One short preview of what comes after Round 1. Nothing here can be bought yet. */
-export function formatTripExtras(destinationIata: string, language: SupportedLanguage): string {
-  const code = destinationIata.toUpperCase();
-  const city = CITY_NAMES[code]?.[language] ?? code;
-  return language === "ar"
-    ? `*قريباً لرحلتك إلى ${city}*\n${toBullets(["فنادق (Duffel Stays)", "شريحة إنترنت eSIM (Airalo)"])}`
-    : `*Coming soon for your trip to ${city}*\n${toBullets(["Hotels (Duffel Stays)", "eSIM for internet abroad (Airalo)"])}`;
-}
+/** Facts about disruption care for the agents' instructions. */
+export const CARE_FACTS = `Disruption care is an optional extra for $${CARE_PRICE_USD}, added only by the traveler on the payment page. It is included in business and first class. With it, if the airline cancels the flight or delays it by 2 hours or more, the new flight has no Najm service fee. Without it, they still get a message from Najm with up to 2 other flights, and pay our normal service fee on the new ticket. It is not insurance: they always pay for the new ticket, and the refund for the old one depends on the airline's rules. Explain it only when they ask about it, or about delays and cancellations. Never say you added it.`;
+
+const SEATS_ON_PAGE: Texts = {
+  en: "You can choose your seat on the same page, before you pay.",
+  ar: "يمكنك اختيار مقعدك في الصفحة نفسها قبل الدفع.",
+  gulf: "تقدر تختار مقعدك في نفس الصفحة قبل ما تدفع.",
+  egyptian: "تقدر تختار الكرسي في نفس الصفحة قبل ما تدفع.",
+};
+
+const NO_SEATS_ON_PAGE: Texts = {
+  en: "This flight has no seat choice here. Ask the airline for your seat at check-in.",
+  ar: "لا يتوفر اختيار المقعد لهذه الرحلة هنا. اطلب مقعدك من شركة الطيران عند تسجيل الوصول.",
+  gulf: "هالرحلة ما فيها اختيار مقعد هنا. اطلب مقعدك من شركة الطيران عند تسجيل الوصول.",
+  egyptian: "الرحلة دي مفيهاش اختيار كرسي هنا. اطلب الكرسي من شركة الطيران عند تسجيل الوصول.",
+};
 
 /** The checkout link message. Nothing is booked until the traveler confirms on that page. */
 export function formatCheckoutLink(
   checkout: Pick<CheckoutSession, "flightSummary" | "checkoutUrl" | "expiresAt">,
   traveler: SavedProfile,
-  voice: ReplyVoice
+  voice: ReplyVoice,
+  askedForSeat = false
 ): string {
   const flight = checkout.flightSummary;
+  const seatLine = flight.seatsOffered
+    ? SEATS_ON_PAGE[voice]
+    : flight.seatsOffered === false && askedForSeat
+      ? NO_SEATS_ON_PAGE[voice]
+      : null;
   const until = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Dubai",
     hour: "2-digit",
@@ -590,5 +667,6 @@ export function formatCheckoutLink(
     PAY_INSTRUCTION[voice],
     checkout.checkoutUrl,
     LINK_EXPIRY[voice](until),
+    ...(seatLine ? [seatLine] : []),
   ].join("\n");
 }

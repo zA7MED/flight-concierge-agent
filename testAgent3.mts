@@ -399,12 +399,46 @@ reset();
 event = await disrupt();
 let result = await confirm(event.disruptionEventId, "off_a");
 assert.equal(result.code, "REBOOKED");
-assert.equal(result.totalPaid, 300);
+assert.equal(result.totalPaid, 307); // 300 for the ticket + our normal 7
 assert.equal(created[0].passengers[0].given_name, "Test");
 assert.equal(originalStatus(), "rebooked");
 assert.equal(tables.orders.find((o) => o.booking_reference_pnr === "PNR1")?.status, "confirmed");
 assert.equal((await confirm(event.disruptionEventId, "off_a")).code, "ALREADY_REBOOKED");
 assert.equal(created.length, 1);
+
+// Our fee: the normal one without disruption care, none with it, and the traveler always sees it
+for (const care of [undefined, "bought", "included"]) {
+  reset();
+  if (care) tables.orders[0].flight.disruptionCare = care;
+  event = await disrupt(1, { language: "en" });
+  const option = event.options.find((o) => o.offerId === "off_a")!;
+  assert.equal(option.fareTotal, 300);
+  assert.equal(option.serviceFee, care ? 0 : 7);
+  assert.match(
+    event.aiAlert!,
+    care ? /300 USD \(no service fee, thanks to your disruption care\)/ : /307 USD \(includes our 7 USD service fee\)/
+  );
+  result = await confirm(event.disruptionEventId, "off_a");
+  assert.equal(result.totalPaid, care ? 300 : 307);
+  const { flight, total_paid } = tables.orders.find((o) => o.booking_reference_pnr === "PNR1")!;
+  assert.equal(total_paid, care ? 300 : 307);
+  assert.equal(flight.trueCost.baseFare, 300);
+  assert.equal(flight.trueCost.conciergeFee, care ? 0 : 7);
+  assert.equal(flight.trueCost.totalTrueCost, care ? 300 : 307);
+  // Care was bought for the trip, so it stays with the new flight
+  assert.equal(flight.disruptionCare, care ? "included" : undefined);
+}
+
+// Alerts sent before this fee existed keep the price that was shown
+reset();
+event = await disrupt();
+for (const o of tables.disruption_events[0].ranked_options) { delete o.serviceFee; delete o.coveredByCare; }
+assert.equal((await confirm(event.disruptionEventId, "off_a")).totalPaid, 300);
+
+// A group pays the fee for each ticket
+reset(2);
+event = await disrupt(2);
+assert.equal(event.options.find((o) => o.offerId === "off_a")!.serviceFee, 12);
 
 // Two clicks at the same moment, then two events for the same booking
 for (const sameEvent of [true, false]) {
@@ -432,7 +466,7 @@ assert.equal(result.updatedOptions?.[0].fareTotal, 320);
 assert.equal(created.length, 0);
 result = await confirm(event.disruptionEventId, "off_a");
 assert.equal(result.code, "REBOOKED");
-assert.equal(result.totalPaid, 320);
+assert.equal(result.totalPaid, 328);
 
 // Expired, same flight and price: books it. New price: asks. Flight gone: shows new options
 for (const [price, code] of [["300.00", "REBOOKED_AFTER_REFRESH"], ["333.00", "CONFIRMATION_REQUIRED"]]) {
@@ -443,7 +477,7 @@ for (const [price, code] of [["300.00", "REBOOKED_AFTER_REFRESH"], ["333.00", "C
   assert.equal(result.code, code);
   assert.equal(created.length, code === "CONFIRMATION_REQUIRED" ? 0 : 1);
 }
-assert.equal((await confirm(event.disruptionEventId, "off_a2")).totalPaid, 333);
+assert.equal((await confirm(event.disruptionEventId, "off_a2")).totalPaid, 341);
 
 // The refreshed offer looks the same in the search, but its live price is higher
 reset();
@@ -766,12 +800,12 @@ inventory[1].conditions = {
 } as any;
 turn = await say("نعم");
 assert.equal(created.length, 0);
-assert.match(turn.reply, /السعر: 300 USD ➔ \*315 USD\*/);
+assert.match(turn.reply, /السعر الإجمالي: كان 307 USD، والآن \*323 USD\*/);
 assert.match(turn.reply, /كانت غير قابلة للتعديل، غير قابلة للاسترداد/);
 assert.match(turn.reply, /والآن \*قابلة للتعديل برسوم 40 USD، قابلة للاسترداد\*/);
 turn = await say("نعم");
 assert.equal(created.length, 1);
-assert.match(turn.reply, /315 USD/);
+assert.match(turn.reply, /323 USD/);
 
 // Only the rules change
 await startChat({ language: "en" });
@@ -780,7 +814,7 @@ inventory[1].conditions = { refund_before_departure: { allowed: true }, change_b
 turn = await say("ok");
 assert.equal(created.length, 0);
 assert.match(turn.reply, /Rules: was Non-changeable fare, non-refundable, now \*Non-changeable fare, refundable\*/);
-assert.doesNotMatch(turn.reply, /• Price: /);
+assert.doesNotMatch(turn.reply, /Total price: was/);
 
 // Duffel writes the same fee as "100" in a search and "100.00" on the live offer: not a change
 await startChat({ language: "en" });

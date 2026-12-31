@@ -2,7 +2,7 @@
 import type { Offer } from "@duffel/api/types";
 import { getUnitsPerUsd } from "../config/currency.js";
 import type {
-  CabinClass,
+  CabinComfort,
   RankedFlight,
   ReturnFlight,
   SearchCriteria,
@@ -14,7 +14,24 @@ export type RankableOffer = Omit<Offer, "available_services"> & {
 };
 
 const DEFAULT_CHECKED_BAG_FEE_USD = 35;
-const ECONOMY_CONCIERGE_FEE_USD = 5;
+// Our service fee in USD, by ticket price in USD, for economy and premium economy. Up to $500 it
+// only covers what Duffel charges us for the ticket ($3 + 1%) and the card fee on our own charge.
+const SERVICE_FEE_TIERS_USD = [
+  { upToPrice: 100, fee: 5 },
+  { upToPrice: 200, fee: 6 },
+  { upToPrice: 300, fee: 7 },
+  { upToPrice: 400, fee: 8 },
+  { upToPrice: 500, fee: 9 },
+  { upToPrice: 1000, fee: 18 },
+  { upToPrice: 2000, fee: 30 },
+];
+const SERVICE_FEE_RATE_ABOVE_TIERS = 0.02;
+// Business and first class
+const PREMIUM_FEE_RATE = 0.03;
+const PREMIUM_FEE_MIN_USD = 25;
+const PREMIUM_FEE_MAX_USD = 199;
+const PREMIUM_FEE_MAX_APPLIES_UP_TO_USD = 10_000; // Above this, Duffel's 1% needs the 2% rate
+const SERVICE_FEE_PER_PAID_BAG_USD = 5;
 const STOP_PENALTY_SCORE = 25;
 const LONG_LAYOVER_THRESHOLD_MINS = 180;
 const LONG_LAYOVER_EXTRA_PENALTY = 20;
@@ -177,7 +194,7 @@ function computeBagFee(
   offer: RankableOffer,
   requestedBags: number,
   fallbackBagFee: number
-): { fee: number; estimated: boolean; weightKg?: number } {
+): { fee: number; paidBags: number; estimated: boolean; weightKg?: number } {
   const { services, cost, unpriced } = selectCheckedBags(offer, requestedBags);
   const weights = services.map(({ id }) => {
     const service = offer.available_services?.find((svc) => svc.id === id);
@@ -186,6 +203,7 @@ function computeBagFee(
   const weightKg = Math.min(...weights.map((weight) => weight ?? 0));
   return {
     fee: round2(cost + unpriced * fallbackBagFee),
+    paidBags: services.reduce((sum, { quantity }) => sum + quantity, unpriced),
     estimated: unpriced > 0,
     ...(unpriced === 0 && services.length > 0 && weightKg > 0 ? { weightKg } : {}),
   };
@@ -233,11 +251,32 @@ function matchesPreferredTimeWindow(
   return true;
 }
 
-function getConciergeFeeUsd(cabinClass: CabinClass): number {
-  if (cabinClass === "business" || cabinClass === "first") {
-    return 0;
+/** True when every flight of the trip is in business or first class. */
+export function isPremiumCabin(offer: BaggageOffer): boolean {
+  const cabins = offer.slices.flatMap((slice) =>
+    slice.segments.flatMap((segment) => segment.passengers.map((pax) => pax.cabin_class))
+  );
+  return cabins.length > 0 && cabins.every((cabin) => cabin === "business" || cabin === "first");
+}
+
+function getTicketFeeUsd(priceUsd: number, premiumCabin: boolean): number {
+  if (premiumCabin && priceUsd <= PREMIUM_FEE_MAX_APPLIES_UP_TO_USD) {
+    return Math.min(PREMIUM_FEE_MAX_USD, Math.max(PREMIUM_FEE_MIN_USD, priceUsd * PREMIUM_FEE_RATE));
   }
-  return ECONOMY_CONCIERGE_FEE_USD;
+  const tier = SERVICE_FEE_TIERS_USD.find(({ upToPrice }) => priceUsd <= upToPrice);
+  return tier?.fee ?? priceUsd * SERVICE_FEE_RATE_ABOVE_TIERS;
+}
+
+/** Our service fee, in the ticket's currency. A bag bought for the whole trip counts once. */
+export function getServiceFee(
+  ticketPrice: number,
+  currency: string,
+  paidBags: number,
+  premiumCabin: boolean
+): number {
+  const unitsPerUsd = getUnitsPerUsd(currency) ?? 1;
+  const feeUsd = getTicketFeeUsd(ticketPrice / unitsPerUsd, premiumCabin);
+  return round2((feeUsd + paidBags * SERVICE_FEE_PER_PAID_BAG_USD) * unitsPerUsd);
 }
 
 /** The airline's fee for a refund, or null when there is none. */
@@ -278,6 +317,29 @@ function countStops(slice: OfferSlice): number {
   return Math.max(0, slice.segments.length - 1);
 }
 
+const SEAT_TYPES: Record<string, CabinComfort["seat"]> = {
+  recliner: "recliner",
+  angle_flat: "angle_flat",
+  full_flat: "lie_flat",
+  full_flat_pod: "lie_flat",
+  private_suite: "private_suite",
+};
+
+/** The seat and Wi-Fi on the longest flight of one direction, when the airline gives them. */
+function getCabinComfort(slice: OfferSlice): CabinComfort | undefined {
+  const longest = slice.segments.reduce((best, segment) =>
+    parseIsoDurationToMinutes(segment.duration) > parseIsoDurationToMinutes(best.duration)
+      ? segment
+      : best
+  );
+  const amenities = longest.passengers[0]?.cabin?.amenities;
+  const seat = SEAT_TYPES[amenities?.seat?.type ?? ""];
+  const cost = amenities?.wifi?.available ? amenities.wifi.cost : undefined;
+  const wifi = cost === "free" ? "free" : cost === "paid" ? "paid" : undefined;
+  if (!seat && !wifi) return undefined;
+  return { ...(seat ? { seat } : {}), ...(wifi ? { wifi } : {}) };
+}
+
 /**
  * Describes one direction of the trip.
  */
@@ -285,10 +347,12 @@ function buildLeg(
   slice: OfferSlice,
   fallbackAirlineIata: string,
   fallbackOrigin: string,
-  fallbackDestination: string
+  fallbackDestination: string,
+  premiumCabin: boolean
 ): ReturnFlight {
   const firstSeg = slice.segments[0];
   const lastSeg = slice.segments[slice.segments.length - 1];
+  const comfort = premiumCabin ? getCabinComfort(slice) : undefined;
 
   return {
     flightNumber: `${firstSeg.marketing_carrier.iata_code ?? fallbackAirlineIata}${firstSeg.marketing_carrier_flight_number}`,
@@ -307,6 +371,7 @@ function buildLeg(
         )
       ),
     stops: countStops(slice),
+    ...(comfort ? { comfort } : {}),
   };
 }
 
@@ -361,6 +426,7 @@ function scoreOffers(
     const checkedBagsIncluded = getIncludedCheckedBags(offer.slices);
     const {
       fee: mandatoryBagFee,
+      paidBags,
       estimated: bagFeeEstimated,
       weightKg: extraBagWeightKg,
     } = computeBagFee(
@@ -392,9 +458,8 @@ function scoreOffers(
         timeWindowPenalty
     );
 
-    const conciergeFee = round2(
-      getConciergeFeeUsd(criteria.cabinClass) * unitsPerUsd
-    );
+    const premiumCabin = isPremiumCabin(offer);
+    const conciergeFee = getServiceFee(baseFare, offer.total_currency, paidBags, premiumCabin);
     const totalTrueCost = round2(baseFare + mandatoryBagFee + conciergeFee);
     const rankScore = round2(totalTrueCost / unitsPerUsd + layoverPenaltyScore);
 
@@ -414,7 +479,8 @@ function scoreOffers(
       outboundSlice,
       airlineIata,
       criteria.originIata,
-      criteria.destinationIata
+      criteria.destinationIata,
+      premiumCabin
     );
 
     return {
@@ -423,13 +489,15 @@ function scoreOffers(
       airlineName: offer.owner.name,
       airlineIata,
       ...outbound,
+      ...(premiumCabin ? { disruptionCare: "included" as const } : {}),
       ...(returnSlice
         ? {
             returnFlight: buildLeg(
               returnSlice,
               airlineIata,
               criteria.destinationIata,
-              criteria.originIata
+              criteria.originIata,
+              premiumCabin
             ),
           }
         : {}),

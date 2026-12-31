@@ -8,9 +8,10 @@ import {
 } from "../config/duffel.js";
 import { getSavedProfileByPhone, upsertSession } from "../config/supabase.js";
 import { keepBookableOffers } from "../config/webChat.js";
-import { resolveReplyVoice } from "../services/arabicDialect.js";
+import { resolveReplyVoice, type ReplyVoice } from "../services/arabicDialect.js";
 import {
   addOneAdultNotice,
+  addSeatNotice,
   askForTripDetails,
   formatAlternatives,
   formatFlightOptions,
@@ -20,6 +21,7 @@ import {
 import { createOfferSource, resolveSelectedFlight } from "../services/offerRefresh.js";
 import {
   asksForGroup,
+  asksForSeat,
   findMissingTripDetails,
   findUnsupportedDetails,
 } from "../services/travelerEvidence.js";
@@ -42,6 +44,17 @@ export interface SearchAgentContext extends AgentSessionState {
   selectedFlight?: RankedFlight;
   /** Duffel search + ranking time for each search in this turn. */
   searchLatenciesMs?: number[];
+}
+
+/** Answers a seat or group request that the fixed reply would otherwise skip. */
+function addNotices(
+  reply: string,
+  context: SearchAgentContext | undefined,
+  voice: ReplyVoice
+): string {
+  const messages = context?.userMessages ?? [];
+  const withSeat = asksForSeat(messages, 1) ? addSeatNotice(reply, voice) : reply;
+  return asksForGroup(messages) ? addOneAdultNotice(withSeat, voice) : withSeat;
 }
 
 /**
@@ -212,9 +225,7 @@ export const askTripDetailsTool = tool({
     return {
       status: "asked" as const,
       missing,
-      replyText: asksForGroup(context?.userMessages ?? [])
-        ? addOneAdultNotice(questions, voice)
-        : questions,
+      replyText: addNotices(questions, context, voice),
     };
   },
 });
@@ -330,9 +341,7 @@ export const searchTrueCostFlightsTool = tool({
       rankedFlights,
       ...(rankedFlights.length > 0
         ? {
-            replyText: asksForGroup(context?.userMessages ?? [])
-              ? addOneAdultNotice(options, voice)
-              : options,
+            replyText: addNotices(options, context, voice),
           }
         : {}),
     };

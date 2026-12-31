@@ -18,6 +18,11 @@ import { sendWhatsAppNotification } from "../config/whatsapp.js";
 import { startPendingDisruption } from "../services/pendingDisruption.js";
 import { appendConversationTurn } from "../services/sessionHistory.js";
 import {
+  formatAmount,
+  getRebookingFee,
+  getRebookingTotal,
+} from "../services/disruptionCare.js";
+import {
   parseIsoDurationToMinutes,
   type RankableOffer,
 } from "../services/trueCostRanker.js";
@@ -132,6 +137,7 @@ export interface NormalizedDisruptionContext {
   originalAirlineIata: string;
   language: SupportedLanguage;
   simulateZeroAlternatives: boolean;
+  disruptionCare: boolean; // The new flight has no service fee
   savedProfile: SavedProfile | null;
 }
 
@@ -179,6 +185,8 @@ export interface RecoveryOption {
   checkedBagsIncluded: number;
   passengerCount: number;
   fareTotal: number;
+  serviceFee?: number; // For all travelers. Missing on alerts sent before this fee existed
+  coveredByCare?: boolean;
   currency: string;
   trueCost: number;
   costBreakdown: TrueCostRecoveryBreakdown;
@@ -556,14 +564,14 @@ async function resolveDisruptionContext(
         logStep(
           logs,
           startMs,
-          `📄 Loaded order ${existingOrder.id} (PNR ${existingOrder.bookingReferencePNR}) from Supabase.`
+          `Loaded order ${existingOrder.id} (PNR ${existingOrder.bookingReferencePNR}) from Supabase.`
         );
       }
     } catch (err) {
       logStep(
         logs,
         startMs,
-        `⚠️ Order lookup skipped (${err instanceof Error ? err.message : String(err)}).`
+        `Order lookup skipped (${err instanceof Error ? err.message : String(err)}).`
       );
     }
   }
@@ -696,6 +704,7 @@ async function resolveDisruptionContext(
     ).toUpperCase(),
     language,
     simulateZeroAlternatives: Boolean(input.simulateZeroAlternatives),
+    disruptionCare: Boolean(existingOrder?.flight.disruptionCare),
     savedProfile,
   };
 }
@@ -1111,6 +1120,7 @@ function scoreAndSelectTopOffers(
       checkedBagsIncluded: item.checkedBagsIncluded,
       passengerCount: ctx.passengerCount,
       fareTotal: item.fareTotal,
+      ...getRebookingFee(item.offer, ctx.disruptionCare),
       currency: item.currency,
       trueCost: item.costBreakdown.totalTrueCost,
       costBreakdown: item.costBreakdown,
@@ -1150,6 +1160,16 @@ function getAlertClosing(ctx: NormalizedDisruptionContext, optionCount: number):
   return `Reply ${optionCount === 1 ? "*1*" : "*1* or *2*"} to see the details. Nothing is booked until you confirm.`;
 }
 
+export function describeRebookingFee(option: RecoveryOption, language: SupportedLanguage): string {
+  const ar = language === "ar";
+  if (option.coveredByCare) {
+    return ar ? "بدون رسوم خدمة، ضمن رعاية تغيّر الرحلات" : "no service fee, thanks to your disruption care";
+  }
+  return ar
+    ? `يشمل رسوم الخدمة ${formatAmount(option.serviceFee ?? 0, option.currency)}`
+    : `includes our ${formatAmount(option.serviceFee ?? 0, option.currency)} service fee`;
+}
+
 /** Adds the numbered options in code, so "1" always means the first option and prices are exact. */
 function buildAlert(
   ctx: NormalizedDisruptionContext,
@@ -1167,8 +1187,9 @@ function buildAlert(
       : `Checked bags: ${o.checkedBagsIncluded}${missingBags > 0 ? ` (${missingBags} fewer than you booked)` : ""}`;
     return [
       `*${i + 1}. ${ar ? CATEGORY_LABELS_AR[o.category] : o.category}*: ${o.airline}`,
-      `   • ${o.departure} ➔ ${o.arrival} (${stops})`,
-      `   • ${o.fareTotal} ${o.currency} | ${bags}`,
+      `   • ${o.departure} - ${o.arrival} (${stops})`,
+      `   • ${formatAmount(getRebookingTotal(o), o.currency)} (${describeRebookingFee(o, ctx.language)})`,
+      `   • ${bags}`,
     ].join("\n");
   });
   return [intro, ...lines, getAlertClosing(ctx, options.length)].join("\n");
@@ -1199,11 +1220,11 @@ function buildFallbackRecoveryCopy(
 
   const intro =
     ctx.language === "ar"
-      ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} ➔ ${ctx.destinationIata}) ${statusTextAr}. جهزنا لك أفضل البدائل (عدد المسافرين: ${ctx.passengerCount}):`
-      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata} ➔ ${ctx.destinationIata}) ${statusText}. These are the best replacements for ${ctx.passengerCount} traveler(s):`;
+      ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) ${statusTextAr}. جهزنا لك أفضل البدائل (عدد المسافرين: ${ctx.passengerCount}):`
+      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata} to ${ctx.destinationIata}) ${statusText}. These are the best replacements for ${ctx.passengerCount} traveler(s):`;
 
   return {
-    reasoningSummary: `Selected top ${options.length} Duffel Sandbox alternatives for ${ctx.passengerCount} passenger(s) on ${ctx.originIata}➔${ctx.destinationIata} optimizing arrival speed, True-Cost impact, and cabin/routing convenience.`,
+    reasoningSummary: `Selected top ${options.length} Duffel Sandbox alternatives for ${ctx.passengerCount} passenger(s) on ${ctx.originIata}-${ctx.destinationIata} optimizing arrival speed, True-Cost impact, and cabin/routing convenience.`,
     passengerAlert: buildAlert(ctx, intro, options),
     optionReasons,
   };
@@ -1226,7 +1247,7 @@ async function generateGeminiRecoveryCopy(
     logStep(
       logs,
       startMs,
-      `ℹ️ Using deterministic passenger alert fallback (${!apiKey ? "missing GEMINI_API_KEY" : "tight SLA budget"}).`
+      `Using deterministic passenger alert fallback (${!apiKey ? "missing GEMINI_API_KEY" : "tight SLA budget"}).`
     );
     return { copy: fallback, modelUsed: null };
   }
@@ -1307,7 +1328,7 @@ async function generateGeminiRecoveryCopy(
         logStep(
           logs,
           startMs,
-          `🤖 Gemini (${modelName}) generated passenger alert & reasoning in ${Date.now() - attemptStart}ms.`
+          `Gemini (${modelName}) generated passenger alert & reasoning in ${Date.now() - attemptStart}ms.`
         );
         return {
           copy: {
@@ -1329,7 +1350,7 @@ async function generateGeminiRecoveryCopy(
       logStep(
         logs,
         startMs,
-        `⚠️ Gemini (${modelName}) unavailable (${err instanceof Error ? err.message : String(err)}); trying fallback.`
+        `Gemini (${modelName}) unavailable (${err instanceof Error ? err.message : String(err)}); trying fallback.`
       );
       if (Date.now() - startMs > SLA_TARGET_MS - 1800) {
         break;
@@ -1391,7 +1412,7 @@ async function claimAlert(key: string, logs: string[], startMs: number): Promise
     logStep(
       logs,
       startMs,
-      `⚠️ Repeat check is using memory only (${err instanceof Error ? err.message : String(err)}). Run supabase/agent3_disruption_migration.sql if disruption_alerts is missing.`
+      `Repeat check is using memory only (${err instanceof Error ? err.message : String(err)}). Run supabase/agent3_disruption_migration.sql if disruption_alerts is missing.`
     );
     if ((memoryAlertClaims.get(key) ?? 0) > cutoff) return false;
     memoryAlertClaims.set(key, now);
@@ -1424,14 +1445,14 @@ async function sendAlertOnWhatsApp(
     return result;
   };
   const notSent = (reason: string) =>
-    finish({ sent: false, repeat: false, reason }, `⚠️ WhatsApp alert not sent: ${reason}`);
+    finish({ sent: false, repeat: false, reason }, `WhatsApp alert not sent: ${reason}`);
 
   if (!ctx.phoneNumber) return notSent("No phone number for this traveler.");
 
   const key = getAlertKey(ctx, optionCount > 0);
   if (!(await claimAlert(key, logs, startMs))) {
     const reason = `Same alert already handled in the last ${ALERT_REPEAT_WINDOW_MS / 60_000} minutes.`;
-    return finish({ sent: false, repeat: true, reason }, `🔁 Repeat WhatsApp alert blocked: ${reason}`);
+    return finish({ sent: false, repeat: true, reason }, `Repeat WhatsApp alert blocked: ${reason}`);
   }
 
   // Before sending, because the traveler may answer at once
@@ -1448,7 +1469,7 @@ async function sendAlertOnWhatsApp(
       logStep(
         logs,
         startMs,
-        `⚠️ The traveler cannot rebook in the chat: ${err instanceof Error ? err.message : String(err)}`
+        `The traveler cannot rebook in the chat: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }
@@ -1463,7 +1484,7 @@ async function sendAlertOnWhatsApp(
       await appendConversationTurn(ctx.phoneNumber, "assistant", "disruption_agent", alert);
       return finish(
         { sent: true, repeat: false, reason: null },
-        "📲 Alert sent to the traveler on WhatsApp."
+        "Alert sent to the traveler on WhatsApp."
       );
     }
     await Promise.all([releaseAlert(key), undoPending().catch(() => undefined)]);
@@ -1592,6 +1613,7 @@ export async function fetchDisruptionEventById(
               .toUpperCase() || "EK",
           language: remembered?.language ?? "en",
           simulateZeroAlternatives: false,
+          disruptionCare: remembered?.disruptionCare ?? false,
           savedProfile: remembered?.savedProfile ?? null,
         },
         options: Array.isArray(data.ranked_options) ? data.ranked_options : [],
@@ -1717,7 +1739,7 @@ export async function runDisruptionAgent(
   logStep(
     logs,
     startMs,
-    `🚨 Webhook Received: Flight ${ctx.flightNumber} (${ctx.originIata} ➔ ${ctx.destinationIata}, ${ctx.departureDate}) | Status=${ctx.status}${ctx.delayMinutes > 0 ? ` (${ctx.delayMinutes}m)` : ""} | Pax=${ctx.passengerCount}.`
+    `Webhook Received: Flight ${ctx.flightNumber} (${ctx.originIata} to ${ctx.destinationIata}, ${ctx.departureDate}) | Status=${ctx.status}${ctx.delayMinutes > 0 ? ` (${ctx.delayMinutes}m)` : ""} | Pax=${ctx.passengerCount}.`
   );
 
   // FR-4.1: Threshold check (< 120m delay = silent monitoring only)
@@ -1730,7 +1752,7 @@ export async function runDisruptionAgent(
     logStep(
       logs,
       startMs,
-      `ℹ️ Minor delay (${ctx.delayMinutes}m < ${MINOR_DELAY_THRESHOLD_MINS}m threshold). Silent monitoring mode: NO Duffel search and NO passenger alert triggered.`
+      `Minor delay (${ctx.delayMinutes}m < ${MINOR_DELAY_THRESHOLD_MINS}m threshold). Silent monitoring mode: NO Duffel search and NO passenger alert triggered.`
     );
 
     const latencyMs = Date.now() - startMs;
@@ -1753,10 +1775,10 @@ export async function runDisruptionAgent(
       logStep(
         logs,
         startMs,
-        `🗄️ Logged silent monitoring event (${ctx.disruptionEventId}) to Supabase.`
+        `Logged silent monitoring event (${ctx.disruptionEventId}) to Supabase.`
       );
     } else if (dbResult.warning) {
-      logStep(logs, startMs, `⚠️ ${dbResult.warning}`);
+      logStep(logs, startMs, `${dbResult.warning}`);
     }
 
     const finalLatency = Date.now() - startMs;
@@ -1796,7 +1818,7 @@ export async function runDisruptionAgent(
   logStep(
     logs,
     startMs,
-    `⚡ Major disruption confirmed! Launching Duffel Sandbox search for ${ctx.passengerCount} passenger(s) (${ctx.originIata} ➔ ${ctx.destinationIata})...`
+    `Major disruption confirmed! Launching Duffel Sandbox search for ${ctx.passengerCount} passenger(s) (${ctx.originIata} to ${ctx.destinationIata})...`
   );
 
   let rawOffers: RankableOffer[] = [];
@@ -1807,7 +1829,7 @@ export async function runDisruptionAgent(
     logStep(
       logs,
       startMs,
-      `🧪 Zero-alternatives test mode enabled; skipping replacement flight results.`
+      `Zero-alternatives test mode enabled; skipping replacement flight results.`
     );
   } else {
     try {
@@ -1823,7 +1845,7 @@ export async function runDisruptionAgent(
       logStep(
         logs,
         startMs,
-        `🔍 Duffel Sandbox (${search1.offerRequestId}): Received ${rawOffers.length} offers for ${searchedDate}.`
+        `Duffel Sandbox (${search1.offerRequestId}): Received ${rawOffers.length} offers for ${searchedDate}.`
       );
 
       // FR-4.4: Check the next day if nothing else flies on the first date and budget remains
@@ -1833,7 +1855,7 @@ export async function runDisruptionAgent(
         logStep(
           logs,
           startMs,
-          `🔄 No other flight on ${searchedDate}; checking next day within 24h window (${nextDay})...`
+          `No other flight on ${searchedDate}; checking next day within 24h window (${nextDay})...`
         );
         const search2 = await searchDuffelReplacementOffers(
           ctx.originIata,
@@ -1848,12 +1870,12 @@ export async function runDisruptionAgent(
         logStep(
           logs,
           startMs,
-          `🔍 Duffel 24h fallback (${search2.offerRequestId}): Received ${rawOffers.length} offers for ${nextDay}.`
+          `Duffel 24h fallback (${search2.offerRequestId}): Received ${rawOffers.length} offers for ${nextDay}.`
         );
       }
     } catch (err) {
       duffelError = formatDuffelError(err);
-      logStep(logs, startMs, `⚠️ Duffel API error/timeout: ${duffelError}`);
+      logStep(logs, startMs, `Duffel API error/timeout: ${duffelError}`);
     }
   }
 
@@ -1866,7 +1888,7 @@ export async function runDisruptionAgent(
   if (topOptions.length === 0) {
     const escalationReason = duffelError
       ? `Duffel recovery search failed or timed out: ${duffelError}`
-      : `No valid replacement flights available within 24 hours for ${ctx.originIata} ➔ ${ctx.destinationIata} (${ctx.passengerCount} pax).`;
+      : `No valid replacement flights available within 24 hours for ${ctx.originIata} to ${ctx.destinationIata} (${ctx.passengerCount} pax).`;
 
     const recommendedAction =
       ctx.status === "CANCELLED"
@@ -1875,9 +1897,9 @@ export async function runDisruptionAgent(
 
     const escalationAlert = ctx.language === "ar"
       ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) تأثرت بتغيير كبير، ولم نجد رحلات بديلة متاحة خلال 24 ساعة (عدد المسافرين: ${ctx.passengerCount}). حوّلنا طلبك إلى فريق خدمة العملاء لمتابعة الاسترداد أو إيجاد بديل.`
-      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}➔${ctx.destinationIata}) has had a major disruption, and we found no replacement flights within 24 hours for ${ctx.passengerCount} traveler(s). We have passed your case to our team to follow up on a refund or another option.`;
+      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}-${ctx.destinationIata}) has had a major disruption, and we found no replacement flights within 24 hours for ${ctx.passengerCount} traveler(s). We have passed your case to our team to follow up on a refund or another option.`;
 
-    logStep(logs, startMs, `🛟 ${escalationReason} Flagged for human escalation.`);
+    logStep(logs, startMs, `${escalationReason} Flagged for human escalation.`);
 
     const latencyMs = Date.now() - startMs;
     const record: StoredDisruptionRecord = {
@@ -1895,9 +1917,9 @@ export async function runDisruptionAgent(
     memoryDisruptionStore.set(ctx.disruptionEventId, record);
     const dbResult = await persistDisruptionEventToSupabase(record);
     if (dbResult.persisted) {
-      logStep(logs, startMs, `🗄️ Escalation event logged to Supabase.`);
+      logStep(logs, startMs, `Escalation event logged to Supabase.`);
     } else if (dbResult.warning) {
-      logStep(logs, startMs, `⚠️ ${dbResult.warning}`);
+      logStep(logs, startMs, `${dbResult.warning}`);
     }
 
     const whatsappAlert = await sendAlertOnWhatsApp(ctx, escalationAlert, 0, logs, startMs);
@@ -1943,7 +1965,7 @@ export async function runDisruptionAgent(
   logStep(
     logs,
     startMs,
-    `🧮 True-Cost engine scored ${rawOffers.length} offers and selected Top ${topOptions.length}: ${topOptions.map((o) => `${o.category}=${o.flightNumber}($${o.trueCost})`).join(", ")}.`
+    `True-Cost engine scored ${rawOffers.length} offers and selected Top ${topOptions.length}: ${topOptions.map((o) => `${o.category}=${o.flightNumber}($${o.trueCost})`).join(", ")}.`
   );
 
   // FR-4.2: Gemini AI reasoning + empathetic passenger alert within remaining SLA budget
@@ -1982,10 +2004,10 @@ export async function runDisruptionAgent(
     logStep(
       logs,
       startMs,
-      `🗄️ Logged disruption event & Top-${topOptions.length} options to Supabase (${ctx.disruptionEventId}).`
+      `Logged disruption event & Top-${topOptions.length} options to Supabase (${ctx.disruptionEventId}).`
     );
   } else if (dbResult.warning) {
-    logStep(logs, startMs, `⚠️ ${dbResult.warning}`);
+    logStep(logs, startMs, `${dbResult.warning}`);
   }
 
   // After saving the event, because the traveler's reply needs it
@@ -2002,7 +2024,7 @@ export async function runDisruptionAgent(
   logStep(
     logs,
     startMs,
-    `✅ Recovery pipeline ready in ${finalLatency}ms (${finalLatency < SLA_TARGET_MS ? "SLA <10s PASSED" : "SLA >10s EXCEEDED"}).`
+    `Recovery pipeline ready in ${finalLatency}ms (${finalLatency < SLA_TARGET_MS ? "SLA <10s PASSED" : "SLA >10s EXCEEDED"}).`
   );
 
   return {
@@ -2116,7 +2138,11 @@ function buildDuffelPassengers(
 /**
  * Applies a fresh price to an option for the same flight.
  */
-function repriceOption(option: RecoveryOption, offer: RankableOffer): RecoveryOption {
+function repriceOption(
+  option: RecoveryOption,
+  offer: RankableOffer,
+  hasCare: boolean
+): RecoveryOption {
   const old = option.costBreakdown;
   const offerFare = round2(Number(offer.total_amount));
   const rawFareDifference = round2(offerFare - old.originalFare);
@@ -2129,6 +2155,7 @@ function repriceOption(option: RecoveryOption, offer: RankableOffer): RecoveryOp
     offerId: offer.id,
     offerExpiresAt: offer.expires_at,
     fareTotal: offerFare,
+    ...(option.serviceFee === undefined ? {} : getRebookingFee(offer, hasCare)),
     currency: offer.total_currency,
     trueCost: totalTrueCost,
     costBreakdown: {
@@ -2330,7 +2357,7 @@ export async function confirmDisruptionRebooking(
     extra: Partial<ConfirmRebookingResult> = {}
   ): ConfirmRebookingResult => {
     const success = code === "REBOOKED" || code === "REBOOKED_AFTER_REFRESH";
-    logStep(logs, startMs, `${success ? "✅" : "⚠️"} ${message}`);
+    logStep(logs, startMs, `${success ? "" : "Not completed: "}${message}`);
     return {
       success,
       code,
@@ -2381,7 +2408,7 @@ export async function confirmDisruptionRebooking(
   logStep(
     logs,
     startMs,
-    `🎟️ 1-Tap Rebooking requested for ${ctx.disruptionEventId} | Offer=${input.offerId} | Group Size=${ctx.passengerCount}.`
+    `1-Tap Rebooking requested for ${ctx.disruptionEventId} | Offer=${input.offerId} | Group Size=${ctx.passengerCount}.`
   );
 
   let originalOrder: BookedOrder | null = null;
@@ -2408,6 +2435,7 @@ export async function confirmDisruptionRebooking(
 
   if (originalOrder) {
     ctx.checkedBags = Math.max(ctx.checkedBags, getBookedBags(originalOrder));
+    ctx.disruptionCare = Boolean(originalOrder.flight.disruptionCare);
   }
 
   const saveAudit = (
@@ -2468,7 +2496,7 @@ export async function confirmDisruptionRebooking(
 
   if (!activeOffer) {
     // FR-4.4: Offer expired -> re-query, but never switch flight or price without approval
-    logStep(logs, startMs, `⏳ Offer ${input.offerId} expired. Searching live Duffel inventory again...`);
+    logStep(logs, startMs, `Offer ${input.offerId} expired. Searching live Duffel inventory again...`);
     let offers: RankableOffer[];
     try {
       const search = await searchDuffelReplacementOffers(
@@ -2491,7 +2519,7 @@ export async function confirmDisruptionRebooking(
       .filter((o) => isSameFlight(o, selected))
       .sort((a, b) => Number(a.total_amount) - Number(b.total_amount));
     activeOffer =
-      sameFlight.find((o) => isSameDeal(repriceOption(selected, o), selected)) ??
+      sameFlight.find((o) => isSameDeal(repriceOption(selected, o, ctx.disruptionCare), selected)) ??
       sameFlight[0] ??
       null;
 
@@ -2533,7 +2561,7 @@ export async function confirmDisruptionRebooking(
     expiredRefreshed = true;
   }
 
-  const current = repriceOption(selected, activeOffer);
+  const current = repriceOption(selected, activeOffer, ctx.disruptionCare);
   if (!isSameDeal(current, selected)) {
     await saveUpdatedOptions(
       record,
@@ -2622,7 +2650,7 @@ export async function confirmDisruptionRebooking(
         if (wasRejected) await releaseRebooking(record, originalOrder);
         else await switchEventStatus(record, "rebooked", "escalation_required");
       } catch (releaseErr) {
-        logStep(logs, startMs, `⚠️ ${formatDuffelError(releaseErr)}`);
+        logStep(logs, startMs, `${formatDuffelError(releaseErr)}`);
       }
       return wasRejected
         ? buildResult("DUFFEL_ORDER_FAILED", `Duffel rejected the order: ${errMsg}`, auditInfo)
@@ -2638,11 +2666,12 @@ export async function confirmDisruptionRebooking(
   const segments = order.slices[0]?.segments ?? [];
   const firstSeg = segments[0];
   const lastSeg = segments[segments.length - 1];
-  const totalPaid = round2(Number(order.total_amount));
+  const ticketPaid = round2(Number(order.total_amount));
+  const totalPaid = getRebookingTotal({ fareTotal: ticketPaid, serviceFee: current.serviceFee });
   logStep(
     logs,
     startMs,
-    `🎫 Issued Duffel Sandbox Order ${order.id} | PNR=${order.booking_reference} | ${order.passengers.length} pax | ${totalPaid} ${order.total_currency}.`
+    `Issued Duffel Sandbox Order ${order.id} | PNR=${order.booking_reference} | ${order.passengers.length} pax | ${totalPaid} ${order.total_currency}.`
   );
 
   const audit = await saveAudit(expiredRefreshed ? "expired_refreshed" : "confirmed", {
@@ -2653,7 +2682,7 @@ export async function confirmDisruptionRebooking(
     totalPaid,
     currency: order.total_currency,
   });
-  if (audit.warning) logStep(logs, startMs, `⚠️ ${audit.warning}`);
+  if (audit.warning) logStep(logs, startMs, `${audit.warning}`);
 
   let orderWarning: string | null = null;
   if (originalOrder) {
@@ -2664,7 +2693,7 @@ export async function confirmDisruptionRebooking(
         bookingReferencePNR: order.booking_reference,
         phoneNumber: originalOrder.phoneNumber,
         passenger: originalOrder.passenger,
-        flight: toRankedFlight(current, totalPaid),
+        flight: toRankedFlight(current, ticketPaid, ctx.disruptionCare),
         totalPaid,
         currency: order.total_currency,
         status: "confirmed",
@@ -2672,7 +2701,7 @@ export async function confirmDisruptionRebooking(
       });
     } catch (err) {
       orderWarning = `Ticket issued, but the new booking was not saved to orders: ${formatDuffelError(err)}`;
-      logStep(logs, startMs, `⚠️ ${orderWarning}`);
+      logStep(logs, startMs, `${orderWarning}`);
     }
   }
 
@@ -2761,7 +2790,7 @@ async function cancelOldTicket(
   startMs: number
 ): Promise<ConfirmRebookingResult["oldTicketCancellation"]> {
   const notCancelled = (reason: string) => {
-    logStep(logs, startMs, `⚠️ Old ticket not cancelled: ${reason}`);
+    logStep(logs, startMs, `Old ticket not cancelled: ${reason}`);
     return { status: "not_cancelled" as const, refundAmount: null, refundCurrency: null, reason };
   };
   if (!order) return notCancelled("The original booking was not found.");
@@ -2801,10 +2830,10 @@ async function cancelOldTicket(
     logStep(
       logs,
       startMs,
-      `🧾 Old ticket ${order.bookingReferencePNR} cancelled (refund ${data.refund_amount} ${data.refund_currency}).`
+      `Old ticket ${order.bookingReferencePNR} cancelled (refund ${data.refund_amount} ${data.refund_currency}).`
     );
     await switchStatus("orders", order.id, "rebooked", "cancelled").catch((err) =>
-      logStep(logs, startMs, `⚠️ ${formatDuffelError(err)}`)
+      logStep(logs, startMs, `${formatDuffelError(err)}`)
     );
     return {
       status: "cancelled",
@@ -2817,7 +2846,13 @@ async function cancelOldTicket(
   }
 }
 
-function toRankedFlight(option: RecoveryOption, totalPaid: number): RankedFlight {
+function toRankedFlight(
+  option: RecoveryOption,
+  ticketPaid: number,
+  hasCare: boolean
+): RankedFlight {
+  const serviceFee = option.serviceFee ?? 0;
+  const totalPaid = round2(ticketPaid + serviceFee);
   return {
     rank: 1,
     offerId: option.offerId,
@@ -2835,12 +2870,14 @@ function toRankedFlight(option: RecoveryOption, totalPaid: number): RankedFlight
     fareRules: option.fareRules,
     trueCost: {
       currency: option.currency,
-      baseFare: totalPaid,
+      baseFare: ticketPaid,
       mandatoryBagFee: 0,
       layoverPenaltyScore: 0,
-      conciergeFee: 0,
+      conciergeFee: serviceFee,
       totalTrueCost: totalPaid,
     },
     rankScore: totalPaid,
+    // Bought once for the trip, so it also covers the new flight
+    ...(hasCare ? { disruptionCare: "included" as const } : {}),
   };
 }

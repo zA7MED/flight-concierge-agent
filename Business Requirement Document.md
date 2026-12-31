@@ -6,30 +6,56 @@
 ### 1. Executive Summary
 
 #### 1.1 Project Overview
-This project delivers an AI-native, agentic travel concierge that enables users to search, filter, and autonomously book flights, baggage, seats, hotels, and roaming eSIMs via natural language—without relying on traditional metasearch redirect links. To balance rapid validation with a rich visual booking experience, the product follows a deliberate two-stage interface rollout: launching as a **WhatsApp MVP** for Round 1 to validate the core agentic engine quickly, then graduating to a dedicated **native iOS application (SwiftUI via TestFlight)** during the accelerator to unlock generative UI cards, interactive seat maps, passport OCR, and Apple Pay.
+Najm (نجم) is an AI flight assistant that works in one chat, from search to help after the booking. It finds and books flights in English and Arabic, then helps with delays, cancellations and refunds.
 
-#### 1.2 Vision & Value Proposition ("Global Engine, MENA Launchpad")
-Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expedia), or first-generation AI travel chatbots that stop at link redirects, our agent executes **end-to-end direct bookings** across 500+ global airlines using modern API infrastructure (**Duffel NDC/GDS**). While our engine supports any airline, country, and language worldwide (starting with English and Arabic), our initial go-to-market targets high-spending GCC and MENA travelers—combining True-Cost upfront transparency, regional dialect support, and autonomous post-booking disruption recovery.
+Round 1 runs on **WhatsApp and a web chat** in Duffel's test mode. A native iOS app (SwiftUI) follows in Phase 2.
+
+#### 1.2 Vision & Value Proposition
+> **Najm gives travelers their time back. Book in one chat, and if your flight is cancelled or badly delayed, Najm messages you first, finds new flights and shows your refund.**
+
+* **Time saved:** no comparing tabs, no long forms, no waiting on hold.
+* **After-sale service:** delay and cancellation alerts, rebooking and refunds in the same chat.
+* **Low, visible fees:** ticket, bags and our service fee are shown together before payment.
+
+Arabic dialects and WhatsApp make Najm easy to use in the Gulf. They support the case but are not the main difference, because other companies also offer them (see the Competitor Analysis).
 
 #### 1.3 Target Audience
-* **Frequent Travelers & Mobile-First Flyers (Primary — GCC & MENA):** Value speed, native Apple Pay convenience, bilingual English/Arabic support, and transparent all-in pricing over multi-tab comparison.
-* **Global & Diaspora Travelers:** Require seamless international multi-airline connectivity, visa hints, and automated disruption protection.
-* **Future Expansion — SMB & Business Class Flyers:** Require reliable global inventory, fast rebooking during schedule changes, and zero-friction payment handling.
+* **First customer (our assumption, to check with users):** a UAE resident aged 25–40 who flies home a few times a year and books by phone. Family is waiting at the other end, so a cancelled flight is expensive and stressful. They want a clear total price and quick help when something goes wrong.
+* **Who pays:** the traveler. The user, the buyer and the decision maker are the same person.
+* **Later:** families and groups, travelers in other Gulf countries, and small companies.
+
+#### 1.4 Market Opportunity (UAE, 2026)
+
+| Level | Size | Type |
+| --- | --- | --- |
+| Total market: all air travel | $4 billion | Sourced |
+| Booked online | $1.9 billion | Sourced |
+| Market we can serve: booked through online travel agencies | $745 million | Sourced |
+| Our early target: 1,000 bookings a month at $300 | $3.6 million a year, about 0.5% of agency bookings | Estimate |
+
+Source: VIDEC research reported by [Khaleej Times](https://www.khaleejtimes.com/uae-online-travel-bookings-to-top-50-by-2030-as-market-rebounds). The same report says agency bookings fell from $870 million in 2025 because of regional disruption, and forecasts $1.3 billion by 2030. These figures are the value of tickets sold, not our revenue.
 
 ---
 
 ### 2. Business Objectives & Success Metrics
 
 #### 2.1 Core Objectives
-* **True Agentic Execution:** Take users from a natural language prompt (*"Book me a direct morning flight from Dubai to London tomorrow with a checked bag"*) to a confirmed airline PNR/e-ticket in under 30 seconds *(subject to upstream Duffel/airline ticketing latency)*.
-* **Proactive Post-Booking Autonomy:** Move beyond linear chatbot slot-filling by using event-driven webhooks to detect flight delays/cancellations and proactively hold or rebook backup seats.
-* **Cost Competitiveness & Sustainable Unit Economics:** Keep base economy fares equal to direct airline pricing via Direct Card Pass-Through, generating sustainable margins through bundled ancillary services, dynamic premium-cabin markups, hotel/eSIM cross-sells, and a VIP membership.
+* **Save time:** take a traveler from one message to a confirmed test booking with as little typing and waiting as possible. Najm's own working time was about 28 seconds in one measured booking. The airline's response time can add to this.
+* **Help after the booking:** message the traveler first after a cancellation or a delay of 2 hours or more, offer up to 2 other flights, and rebook only after they confirm. In one test, rebooking took about 20 seconds after the confirmation.
+* **Make refunds clear:** show the refund amount before anything is cancelled. The amount and the payment time depend on the airline.
+* **Keep fees low and cover our costs:** see section 6.
 
 #### 2.2 Target Beta Assumptions (KPIs)
-*Note: Because traditional OTA web conversion sits in the low single digits due to form fatigue, the following metrics serve as **target beta assumptions** to be measured and validated during our closed beta:*
-* **Chat-to-Booking Conversion Rate:** Target $\ge 8\%$ of completed searches resulting in issued tickets (driven by zero form-filling and saved passport profiles).
-* **Ancillary & Cross-Sell Attachment Rate:** Target $\ge 35\%$ of bookings including checked bags, preferred seat selection, hotel stays, or roaming eSIMs.
-* **Disruption Recovery Speed:** Target $< 2$ minutes from airline schedule-change webhook receipt to presenting a ready-to-confirm backup itinerary.
+*These are targets, not results. The closed beta will measure them.*
+
+| Metric | Target | Why |
+| --- | --- | --- |
+| Time to choose and book a flight | At least 50% less than the traveler's usual way | The main promise. Timed with the same person and the same trip |
+| Time from alert to a confirmed new flight | Under 5 minutes, including the traveler's reading time | Najm's own part took about 20 seconds in a test |
+| Time from airline notice to our alert | Under 2 minutes | Needs live airline alerts (Phase 2) |
+| Searches that become bookings | 8% | Online travel conversion is usually low; we expect more because there is no form |
+| Bookings with an extra bag | 30% | Used in the profit estimate below |
+| Bookings with disruption care | 20% | Our guess, to test with users |
 
 ---
 
@@ -39,30 +65,33 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 * **Client Interfaces (Phased Rollout):**
   * **Phase 1 — WhatsApp MVP (Round 1 Validation):** Text-driven conversational interface used to rapidly validate end-to-end LLM tool-calling, True-Cost ranking, and live Sandbox PNR issuance without frontend overhead.
   * **Phase 2 — Flagship Native iOS App (SwiftUI / TestFlight):** Replaces WhatsApp as the primary booking interface once qualified for the accelerator. Delivers a generative UI chat stream rendering inline True-Cost flight cards, interactive seat maps, on-device camera OCR for passport scanning, Apple Pay / 3DS checkout, and **iOS Live Activities** for real-time disruption alerts. *(WhatsApp may optionally be retained only as a lightweight alert bridge that deep-links directly into the iOS app.)*
-* **AI & Conversational Orchestration:** LLM orchestration with structured tool-calling (OpenAI Agents SDK / LangGraph for core orchestration; **Gemini** for Agent 3 disruption reasoning and notification generation) handling bilingual (English/Arabic, including Gulf and Egyptian dialects) slot-filling, regional preference filtering, and autonomous tool execution.
+* **AI & Conversational Orchestration:** LLM orchestration with structured tool-calling (OpenAI Agents SDK, with **Google Gemini** as the model for all three agents) handling bilingual (English/Arabic, including Gulf and Egyptian dialects) slot-filling, regional preference filtering, and autonomous tool execution.
 * **Runtime & Hosting:** Node.js / TypeScript backend deployed as a serverless function on **Vercel** (`api/index.js`, `maxDuration: 60` seconds).
 * **Flight Inventory & Ticketing Engine:** **Duffel API** (Sandbox Mode for championship/accelerator; Live Mode post-incorporation) connecting to 500+ global airlines via NDC and GDS rails.
-* **User Identity, Vault & Observability:** Encrypted **Supabase/PostgreSQL** database storing passenger profiles (passport number, expiry, DOB, frequent flyer numbers) with data deletion on request, plus isolated Agent 3 operational tables: `disruption_events`, `disruption_rebookings` (attempt status, error message, `latency_ms`), and `disruption_alerts` (notification delivery/deduplication ledger with `id` and `sent_at`).
-* **Payment & Settlement Layer:** **Duffel Direct Card Pass-Through** (`type: "card"` with 3D Secure sessions) so airlines absorb core card acquiring fees, paired with Stripe for VIP subscription billing. *(Phase 2. Round 1 uses Duffel's test balance, so no card is charged.)*
+* **User Identity, Data & Observability:** **Supabase/PostgreSQL** database (encrypted at rest by Supabase) storing passenger profiles (passport number, expiry, DOB, frequent flyer numbers) with data deletion on request, plus isolated Agent 3 operational tables: `disruption_events`, `disruption_rebookings` (attempt status, error message, `latency_ms`), and `disruption_alerts` (notification delivery/deduplication ledger with `id` and `sent_at`).
+* **Payment & Settlement Layer:** **Duffel Direct Card Pass-Through** (`type: "card"` with 3D Secure sessions) so airlines absorb core card acquiring fees. A licensed payment company collects our own fee separately. *(Phase 2. Round 1 uses Duffel's test balance, so no card is charged.)*
 
 #### 3.2 What Works in Round 1
 
 | Works today | Comes later |
 | --- | --- |
 | Chat in English, Gulf, Egyptian and neutral Arabic | Voice messages, more languages |
-| Search with full prices (bags and service fee included), one-way or round trip | Seats, prayer-friendly layovers, visa hints |
-| Booking for one adult per chat | Children and group bookings |
+| Search with full prices (bags and service fee included), one-way or round trip | Prayer-friendly layovers, visa hints |
+| Choosing a seat on the payment page, when the airline offers seats through Duffel | Seats on more airlines |
+| Business and first class: seat type and Wi-Fi shown when the airline gives them | |
+| Disruption care on the payment page: no service fee on a replacement flight | Refund followed up until the airline pays |
+| Booking for one adult per chat | Family bookings: several travelers, including children, in one booking |
 | Payment page with a test payment and a real Duffel Sandbox booking number | Real card payments |
 | Showing, changing and cancelling a booking in the chat | |
 | Finding and booking another flight after a delay or cancellation, started by the simulator (with post-timeout Duffel order lookup and duplicate-booking guard) | Live monitoring of airline changes & full async background order reconciliation |
-| | Hotels, eSIMs, VIP membership and the iOS app |
+| | eSIMs and the iOS app |
 
 #### 3.3 System Architecture Pipeline
-1. **Stage 1 (Intent & Vault):** User sends a bilingual text prompt (voice in Phase 2) $\rightarrow$ LLM extracts IATA codes, dates, and preferences, auto-filling saved traveler data from the encrypted vault (or scanning a passport via iOS OCR in Phase 2).
+1. **Stage 1 (Intent & Saved Details):** User sends a bilingual text prompt (voice in Phase 2) $\rightarrow$ LLM extracts IATA codes, dates, and preferences, auto-filling saved traveler details (or scanning a passport via iOS OCR in Phase 2).
 2. **Stage 2 (Search & True-Cost Ranking):** Agent calls Duffel `POST /air/offer_requests` $\rightarrow$ Custom TypeScript ranking engine filters expired fares, bakes checked bag fees and layover penalties into the True Cost, and presents the top 2 matches (structured messages in Phase 1; inline SwiftUI cards in Phase 2). Regional filters (e.g., prayer-friendly layovers, visa hints) come in Phase 2.
-3. **Stage 3 (Explicit Confirmation & 3DS Gate):** Agent displays the all-in price and airline cancellation/change rules $\rightarrow$ User explicitly confirms via a simulated 3DS payment confirmation link (Phase 1) or biometric Apple Pay / live 3DS modal (Phase 2). No payment or ticketing executes without explicit approval.
+3. **Stage 3 (Explicit Confirmation & 3DS Gate):** Agent displays the all-in price and airline cancellation/change rules, and the user can pick a seat if the airline offers it $\rightarrow$ User explicitly confirms via a simulated 3DS payment confirmation link (Phase 1) or biometric Apple Pay / live 3DS modal (Phase 2). No payment or ticketing executes without explicit approval.
 4. **Stage 4 (Order & Ticketing):** Agent calls Duffel `POST /air/orders` $\rightarrow$ Official airline PNR and e-ticket are generated instantly.
-5. **Stage 5 (Autonomous Disruption Recovery & Cross-Sell):** A disruption event for an issued order (sent by our simulator in Round 1; by live Duffel webhooks from Phase 2) triggers an alert (WhatsApp in Phase 1; iOS Live Activity in Phase 2) with a pre-staged backup flight via Duffel's order change/cancellation endpoints. Upon explicit `CONFIRM`, Agent 3 executes rebooking under a dynamic serverless time budget (`52s` within Vercel's `60s` limit), post-timeout lookup, and duplicate-prevention safeguards, recording the full audit trail in `disruption_rebookings`. Post-booking, the agent previews hotel (Duffel Stays / LiteAPI) and roaming eSIM (Airalo) add-ons, which can be bought from Phase 2.
+5. **Stage 5 (Autonomous Disruption Recovery):** A disruption event for an issued order (sent by our simulator in Round 1; by live Duffel webhooks from Phase 2) triggers an alert (WhatsApp in Phase 1; iOS Live Activity in Phase 2) with a pre-staged backup flight via Duffel's order change/cancellation endpoints. Upon explicit `CONFIRM`, Agent 3 executes rebooking under a dynamic serverless time budget (`52s` within Vercel's `60s` limit), post-timeout lookup, and duplicate-prevention safeguards, recording the full audit trail in `disruption_rebookings`.
 
 ---
 
@@ -71,16 +100,20 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 #### 4.1 Conversational Slot-Filling & Regional Intelligence
 * **FR-1.1:** The agent must gather mandatory parameters (Origin IATA, Destination IATA, Departure Date, Cabin Class, Baggage Preference, and Passenger Details) before triggering booking endpoints.
 * **FR-1.2:** The agent must support bilingual English and Arabic interactions (including Gulf dialects and mixed Arabic/English) with architecture ready to scale to additional languages.
-* **FR-1.3:** The agent must support returning users by auto-filling encrypted passport data upon confirmation, and new iOS users (Phase 2) via on-device passport camera OCR.
+* **FR-1.3:** The agent must support returning users by auto-filling their saved details upon confirmation, and new iOS users (Phase 2) via on-device passport camera OCR.
 
 #### 4.2 True-Cost Flight Ranking
 * **FR-2.1:** The agent must calculate upfront door-to-door pricing by incorporating mandatory checked baggage fees and taxes into the initial comparison, eliminating checkout price jumps.
 * **FR-2.2:** The agent must penalize excessive layovers and support optional regional preferences (e.g., prayer-friendly transit windows, GCC visa requirement hints).
 
-#### 4.3 Direct Booking, Changes & Cross-Sells
+#### 4.3 Direct Booking, Seats & Changes
 * **FR-3.1:** The system must issue live PNRs directly within WhatsApp (Phase 1) and the native iOS app (Phase 2) using Duffel's order creation endpoint.
 * **FR-3.2:** The system must support self-service cancellations and itinerary changes using Duffel's order cancellation and change endpoints, surfacing airline fare rules before purchase.
-* **FR-3.3:** The system must bundle standard retail ancillary margins on bags/seats and dynamic percentage markups on premium cabins transparently into the upfront quoted price.
+* **FR-3.3:** The system must show its service fee, including $5 for each extra bag bought, in the upfront quoted price. Business and first class tickets use their own fee (section 6.1).
+* **FR-3.4 (Seats):** The payment page must show the seat map when the airline offers one through Duffel. Each paid seat includes a $5 fee, stated next to the map; free seats stay free. Before booking, the system must check the seat and its price again. If either changed, nothing is booked and the traveler chooses again. If the airline offers no seats, the page must say so.
+* **FR-3.5 (Seat Questions in Chat):** If a traveler asks about seats, the agent must explain that seats are chosen on the payment page and that not every airline offers them. It must never promise a seat.
+* **FR-3.6 (Business & First Class):** The chat must show the seat type and Wi-Fi when the airline gives them, and the change and refund rules with their fees. It must not guess missing details, such as lounge access.
+* **FR-3.7 (Disruption Care):** The payment page must offer disruption care as an option that is never selected in advance, with its price and its limits. Adding it changes the total, so the traveler must accept the new total. In business and first class it is included at no cost. The agent must never say that it added it.
 
 #### 4.4 Proactive Disruption Recovery (Agent 3)
 * **FR-4.1 (Disruption Monitoring & Thresholds):** The agent must react to every disruption event it receives for an active booking. In Round 1 these events come from the simulator; live airline monitoring starts in Phase 2. Minor delays (**< 120 minutes**) trigger silent monitoring and Supabase status logging only (no Duffel search calls or passenger alerts). Major disruptions (**≥ 120 minutes delay**, **cancellation**, or **missed connection**) immediately trigger the automated recovery pipeline.
@@ -95,6 +128,7 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
   * **Order-Creation Timeout Safety & Lookup (`ORDER_STATUS_UNKNOWN`):** Client-side `Promise.race` timeouts (`withTimeout`) throw a plain `Error` without an HTTP status and **cannot abort an in-flight HTTP request** to Duffel. On an `orders.create` timeout, the agent reserves `AFTER_ORDER_TIMEOUT_MS` (`10,500 ms`) to check Duffel for the order, persist the attempt in `disruption_rebookings`, and block a second booking attempt. If issuance remains unconfirmed, the agent **must not** instruct the passenger to retry—it closes the flow with **`ORDER_STATUS_UNKNOWN` (`stillOpen: false`)**, sends the bilingual safety message (*"We could not confirm whether your new ticket was issued. Please don't book again until our team checks it."*), and escalates for manual verification in Duffel Dashboard. *(Other terminal `stillOpen: false` states are `ALREADY_REBOOKED` and `NO_FLIGHT_LEFT`.)*
   * **Cancellation Time-Guard:** If insufficient budget remains to cancel the original order safely after rebooking (below `MIN_CANCELLATION_MS = 3,000 ms` or clamped against `REBOOKING_BUDGET_MS`), the agent skips cancellation cleanly and informs the user/team rather than risking a serverless cutoff.
   * **Gemini / Auxiliary API Timeouts:** Non-ticketing timeouts (search, offer fetch, Gemini narrative generation) must degrade gracefully with fallback messaging and logging without blocking safe recovery state transitions.
+* **FR-4.5 (Service Fee on a New Flight):** With disruption care, a replacement flight has no service fee, and the care stays with the new booking. Without it, our normal service fee applies. The total with the fee must be shown in the alert and again before the traveler confirms.
 
 ---
 
@@ -102,7 +136,7 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 
 #### 5.1 Security, Privacy & PCI-DSS
 * **NFR-1.1 (Zero Card Exposure):** Raw credit card numbers are never passed through LLM contexts or stored on our servers; payment tokenization and 3DS are handled directly by Duffel/Apple Pay.
-* **NFR-1.2 (PII Vault & Deletion):** Passport numbers and traveler PII are encrypted at rest in Supabase, and deleted on request (one-tap deletion in Phase 2).
+* **NFR-1.2 (Personal Data & Deletion):** Passport numbers and traveler details are stored in Supabase, which encrypts its databases at rest, and are deleted on request (one-tap deletion in Phase 2).
 
 #### 5.2 AI Safety, Reliability & Dynamic Timeout Budgets
 * **NFR-2.1 (Mandatory Confirmation Gate):** The agent is strictly prohibited from calling `POST /air/orders` without an explicit user confirmation of the final summary, fare rules, and all-in price.
@@ -119,28 +153,119 @@ Unlike legacy aggregators (Wego, Skyscanner), form-heavy OTAs (Booking.com, Expe
 
 ---
 
-### 6. Monetization Strategy & Verified Unit Economics
+### 6. Business Model & Go-to-Market
 
-* **Verified Wholesale API Costs (`duffel.com/pricing`):** Duffel charges **$3.00 per confirmed order**, **1% of total order value** for managed content, and **$2.00 per paid ancillary** (bags/seats).
-* **Zero-Markup Economy Base Fares:** By using Direct Card Pass-Through (`type: "card"`), airlines absorb the ~2.9% credit card processing fee, allowing us to match direct airline base fares.
-* **Transparent Retail Ancillary Margins:** Standard $5–$10 retail margins on checked bags and preferred seat selection, bundled cleanly into the upfront True-Cost quote with zero checkout surprises.
-* **Dynamic Premium Cabin Markups:** 2%–5% markup on Business and First Class bookings ($50–$150+ net margin per ticket).
-* **High-Margin Cross-Sells:** 10%–20% partner commissions on post-flight hotel stays (Duffel Stays / LiteAPI) and roaming eSIMs (Airalo).
-* **VIP Subscription Tier:** Optional $9.99/month membership for frequent flyers offering 0% markup on all cabins, priority disruption rebooking, and dedicated concierge support.
+#### 6.1 How Najm Earns
+
+| Income | Price | Status |
+| --- | --- | --- |
+| **Service fee**, economy and premium economy, by ticket price | Up to $100: $5; up to $200: $6; up to $300: $7; up to $400: $8; up to $500: $9; up to $1,000: $18; up to $2,000: $30; above $2,000: 2% | Shown in the price today, not collected |
+| **Service fee**, business and first class | 3% of the ticket, at least $25 and at most $199. Above $10,000: 2% | Shown in the price today, not collected |
+| **Extra bag** | $5 for each extra bag bought, inside the service fee. The bag is shown at the airline's price | Shown in the price today, not collected |
+| **Seat** | $5 for each paid seat, included in the seat price. Free seats stay free | Shown in the price today, not collected |
+| **Disruption care**, optional at booking | Test price $7. Included for business and first class | Offered on the payment page today, not collected |
+
+Up to $500, the service fee mostly covers Duffel's charge and an estimated card fee, to keep economy fares low. Profit should come from business and first class, bags, seats and disruption care. If one flight of the trip is in economy, the economy fee applies.
+
+**Is the business and first class fee fair?** Other sellers charge [$75–$150](https://helpmyflightbooking.com/service-fees.html) or [up to $180](https://www.trippifi.com/service-fees) per ticket. Turkey's travel agency association suggests [$75–$200 for each flight](https://www.tursab.org.tr/announcements/announcement-on-the-advice-based-travel-agency-service-fee-schedule-for-2026). We found no published UAE fee for business class.
+
+**What business and first class travelers get**
+
+| Feature | Status |
+| --- | --- |
+| Change and refund rules with their fees, before paying | Works today |
+| Seat type (flat bed, private suite or recliner) and Wi-Fi, when the airline gives them | Works today |
+| Disruption care included | Works today |
+| One small free eSIM, only for travelers who ask for it | Future, after eSIMs are a public Najm service |
+
+**Disruption care**
+
+| | Every traveler | With disruption care |
+| --- | --- | --- |
+| Message about a cancellation or a delay of 2 hours or more | Free | Free |
+| Up to 2 other flights to choose from | Free | Free |
+| Refund amount shown before cancelling | Free | Free |
+| Service fee on the new flight | Normal service fee, shown before they confirm | None |
+| Refund followed up until the airline pays | No | Planned |
+
+A cancelled flight is not Najm's fault, and each new ticket costs us Duffel's charge. So we only drop our fee for travelers who bought disruption care or fly in business or first class. It is a service, not insurance: the traveler still pays for the new ticket, and the refund for the old one depends on the airline's rules. Hopper and flyadeal already sell disruption help as a paid extra, which suggests that travelers will pay for it. We still need to test our own price, and we must never select it for the traveler in advance.
+
+**Future plan, not in the numbers**
+
+* **Family bookings.** Duffel charges its $3 once for each booking, not for each traveler. A family of four with $300 tickets and a $7 fee each would leave about $12, compared with $0.48 for one traveler.
+* **eSIMs.** The only extra we plan to sell. [Airalo pays partners 10%](https://partners.airalo.com/solutions/affiliates), so a $15 eSIM would earn about $1.50. Najm does not mention or offer eSIMs until they are a public service.
+
+#### 6.2 Cost and Profit per Booking
+
+* **Duffel** ([prices](https://duffel.com/pricing)): $3 per order, 1% of the order value and $2 for each paid bag or seat.
+* **AI:** less than $0.01 per booking (one measured booking, paid Gemini prices).
+* **Card fee:** about 3% + $0.30 on the amount we charge (estimate).
+
+Estimate for **1,000 bookings a month**: 950 economy tickets at $300, 40 business class at $2,500 and 10 first class at $7,000. How many people buy each item is our assumption.
+
+| Item | Assumption | Left for Najm per month |
+| --- | --- | --- |
+| Economy service fee | $7 fee, about $6.52 of costs | $456 |
+| Business and first class fee | 4% business ($75 fee) and 1% first class ($199 fee) | $2,975 |
+| Extra bags | 30% of bookings buy one $50 bag | $705 |
+| Seats | 20% of bookings buy one $20 seat | $530 |
+| Disruption care | 5% of bookings pay $7, minus a 3% card fee | $340 |
+| Rebookings without a fee | 3% of bookings with disruption care are rebooked. Duffel charges us about $6 in economy, $28 in business and $73 in first class each time | -$65 |
+| **Total** | Before hosting, marketing, salaries and licences | **about $4,940** |
+
+That is about $4.90 per booking. If far fewer people buy each item (1.5% business, 0.3% first class, 15% bags, 10% seats, 2% disruption care), the total is about $2,225.
+
+* **Most of this profit comes from 50 premium tickets.** Without them the total is about $2,045, so we must test early whether business travelers will use Najm.
+* **Seats depend on the airline.** In our test from Dubai, only Duffel's test airline showed seats, so real seat income could be lower.
+* **Why 5% for disruption care:** in Hopper's own tests, only 1.8% to 5.6% bought paid support when they had to choose it themselves ([FTC complaint, paragraph 42](https://www.ftc.gov/system/files/ftc_gov/pdf/2323086-Complaint-Hopper.pdf)).
+
+The margin is still small, so Najm cannot depend on paid advertising. It has to grow through referrals, communities and partners.
+
+#### 6.3 Collecting Payments (Planned)
+Payment is simulated in Round 1, so nothing is collected yet. When we go live, the airline charges the ticket to the traveler's card. [Duffel](https://duffel.com/docs/guides/collecting-and-making-payments) allows only the airline's exact price in that charge, so a licensed payment company collects our fee separately. We never see or store card numbers.
+
+#### 6.4 Go-to-Market Plan
+All budgets are estimates.
+
+| When | Step | How we reach people | Budget | Done when |
+| --- | --- | --- | --- | --- |
+| Now to 3 Jan 2027 | 10–15 user tests | Friends, family and classmates who fly home from the UAE | $0 | Every tester is timed and interviewed |
+| Feb–Apr 2027 | Closed beta, 100 users, test bookings only | Expat WhatsApp and Facebook groups, university groups, one referral from each tester | $300 | 100 users try it, time saved is measured, price for disruption care is chosen |
+| Feb–May 2027 | Partner search | Direct contact with 20 licensed UAE travel agencies | $0 | 1 agency signs a pilot agreement |
+| Jun–Aug 2027 | First real tickets with the partner | Beta users first, then the agency's own customers | $1,500 | 100 real bookings and live airline alerts |
+| Sep–Dec 2027 | Grow in the UAE | Referral credit, community leaders, short videos of real rebookings | $3,000 | 1,000 bookings a month |
+
+**Why a partner first:** a UAE travel agency licence can need a bank guarantee. One [adviser](https://www.businessdubai.ae/blogs/travel-agency-company-setup-dubai) suggests planning for AED 100,000–200,000 for each activity, and sources disagree on the current rule, so we must confirm it with Dubai's Department of Economy and Tourism. A licensed partner lets us start without that cost. In return, the agency gets a chat service that works at any hour.
+
+#### 6.5 User Validation (To Do)
+No outside users have been interviewed yet. For each tester:
+
+1. **Time their usual way:** ask them to find a flight, with bags, for a real trip. Stop when they reach the payment page.
+2. **Time Najm:** same trip, same stopping point, at https://flynajm.vercel.app.
+3. **Try a disruption:** after the test booking, use "Delay my flight" in the web chat and let them rebook.
+4. **Ask:**
+   * What did you do the last time your flight was delayed or cancelled? How long did it take?
+   * What was confusing or missing in Najm?
+   * Would you book a real ticket this way? If not, why?
+   * Would you pay for disruption care? At what price is it too expensive?
+5. **Write down** one quote, both times, and one thing to change.
+
+Report the number of testers next to every result, for example "9 of 12 testers".
 
 ---
 
 ### 7. Implementation Roadmap (Championship-Aligned)
 
 * **Phase 1: Round 1 Competition Prototype — WhatsApp Sandbox MVP (Initial Submission):**
-  * Build the WhatsApp bot interface connected to the LLM tool-calling engine, encrypted Supabase vault, TypeScript True-Cost ranker, and **Duffel Sandbox Mode** (live API parity for search, bags, seats, PNR issuance, and simulated schedule-change webhooks), deployed on Vercel (`maxDuration: 60s`).
+  * Build the WhatsApp bot interface connected to the LLM tool-calling engine, Supabase database, TypeScript True-Cost ranker, and **Duffel Sandbox Mode** (live API parity for search, bags, seats, PNR issuance, and simulated schedule-change webhooks), deployed on Vercel (`maxDuration: 60s`).
   * Trigger a clean simulated 3DS payment confirmation link before order creation.
   * Validate **Agent 3 recovery edge cases** in UAT: (1) slow-but-valid `orders.create` responses (`> 16s`, `< 30s`) succeed and log `confirmed` + `latency_ms` in `disruption_rebookings`; (2) forced timeout executes post-timeout Duffel lookup within `AFTER_ORDER_TIMEOUT_MS` and closes with `ORDER_STATUS_UNKNOWN` (`stillOpen: false`) without duplicate booking risk; (3) cancellation skips cleanly when remaining budget falls below `MIN_CANCELLATION_MS`; (4) passenger validation failures fail cleanly with explicit diagnostics (`HTTP 4xx`).
   * Pair the live WhatsApp demo with high-fidelity Figma UI mockups of the Phase 2 iOS app inside the pitch deck.
 * **Phase 2: Tech Accelerator & Closed Beta — Native iOS Graduation (Jan–May 2027):**
   * Graduate from the text-only WhatsApp booking flow to the flagship **SwiftUI iOS TestFlight app** featuring generative flight cards, interactive seat maps, on-device passport OCR, Apple Pay, and iOS Live Activities for disruption recovery.
   * Upgrade post-booking architecture for production reliability: live Duffel webhooks, full idempotency and async background order reconciliation for slow upstream airline confirmations (decoupling `orders.create` from synchronous serverless request ceilings), and standardized alert deduplication monitoring.
-  * Refine bilingual Arabic/English NLU, integrate hotel/eSIM sandbox cross-sells, and validate target beta assumptions (conversion rate, latency, UX) with TestFlight beta testers.
+  * Refine bilingual Arabic/English NLU, add family bookings (several travelers in one booking), and validate target beta assumptions (conversion rate, latency, UX) with TestFlight beta testers.
 * **Phase 3: Post-Win Incorporation & Commercial Launch (Post-May 2027):**
+  * Add eSIMs as a public service. After that, business and first class travelers can ask for one small free eSIM.
   * Incorporate the venture in Dubai (e.g., DIFC AI License) using championship grant support.
-  * Complete Duffel and Stripe KYB/UBO verification (or partner with a licensed travel agency as an interim bridge), activate Duffel Live Mode with Direct Card Pass-Through, and launch publicly across the GCC and globally.
+  * Complete Duffel and Stripe KYB/UBO verification (or partner with a licensed travel agency as an interim bridge), activate Duffel Live Mode with Direct Card Pass-Through, and launch in the UAE first, then in other Gulf countries.

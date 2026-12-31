@@ -1,17 +1,17 @@
 {
   "summary": {
-    "ranAt": "2026-12-28T22:06:06.866Z",
+    "ranAt": "2026-12-31T10:56:53.900Z",
     "passed": 7,
     "total": 7,
     "searchLatency": {
       "samples": 7,
-      "p50Ms": 1073,
-      "p95Ms": 2935
+      "p50Ms": 1039,
+      "p95Ms": 3356
     },
     "replyLatency": {
       "samples": 13,
-      "p50Ms": 2528,
-      "p95Ms": 4205
+      "p50Ms": 1857,
+      "p95Ms": 8288
     }
   },
   "results": [
@@ -24,10 +24,10 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        3552
+        8288
       ],
       "searchLatenciesMs": [
-        1085
+        801
       ]
     },
     {
@@ -39,11 +39,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        4199,
-        2890
+        1840,
+        1155
       ],
       "searchLatenciesMs": [
-        232
+        231
       ]
     },
     {
@@ -55,11 +55,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2822,
-        2528
+        1438,
+        1633
       ],
       "searchLatenciesMs": [
-        727
+        653
       ]
     },
     {
@@ -71,11 +71,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2027,
-        3071
+        3278,
+        3639
       ],
       "searchLatenciesMs": [
-        1877
+        1904
       ]
     },
     {
@@ -87,11 +87,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1845,
-        2287
+        1605,
+        1857
       ],
       "searchLatenciesMs": [
-        1073
+        1039
       ]
     },
     {
@@ -103,11 +103,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        2105,
-        4205
+        1325,
+        4384
       ],
       "searchLatenciesMs": [
-        2935
+        3356
       ]
     },
     {
@@ -119,11 +119,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1903,
-        2325
+        2117,
+        1926
       ],
       "searchLatenciesMs": [
-        840
+        1069
       ]
     }
   ]

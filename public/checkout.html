@@ -7,676 +7,381 @@
   <title>Confirm &amp; Pay | Najm</title>
   <style>
     :root {
-      /* Logo gradient */
-      --brand-gradient: linear-gradient(180deg, #a900c7 0%, #52009e 100%);
-      --bg: #f8f4fb;
-      --surface: #ffffff;
-      --surface-muted: #fbf8fd;
-      --text: #1f0a33;
-      --text-muted: #5c4a6e;
-      --border: #e9dff2;
-      --primary: #7d00b3;
-      --emerald: #059669;
-      --emerald-bg: #ecfdf5;
-      --amber: #b45309;
-      --amber-bg: #fffbeb;
-      --danger: #dc2626;
+      --band: linear-gradient(180deg, #a900c7 0%, #52009e 100%); /* Logo gradient, used only here */
+      --paper: #f8f4fb;
+      --sheet: #ffffff;
+      --ink: #1f0a33;
+      --ink-soft: #5c4a6e;
+      --line: #e3d6ee;
+      --violet: #7d00b3;
+      --violet-deep: #52009e;
+      --danger: #b91c1c;
       --danger-bg: #fef2f2;
-      --radius: 16px;
-      --shadow: 0 10px 30px rgba(82, 0, 158, 0.1);
+      --round: 24px; /* Buttons, fields and messages. The same on every page */
+      --round-panel: 28px;
     }
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background: linear-gradient(180deg, #a900c7 0, #52009e 175px, var(--bg) 175px, var(--bg) 100%);
-      color: var(--text);
-      min-height: 100vh;
-      padding: 16px 14px 40px;
-      line-height: 1.5;
-    }
-
-    .container {
-      max-width: 540px;
-      margin: 0 auto;
-    }
-
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      color: #ffffff;
-      margin-bottom: 14px;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 700;
       font-size: 16px;
-      letter-spacing: -0.01em;
+      line-height: 1.5;
+      background: var(--paper);
+      color: var(--ink);
+      min-height: 100vh;
     }
 
-    .brand-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.14);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 18px;
-    }
+    button { font: inherit; cursor: pointer; }
+    :focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+    .band :focus-visible { outline-color: #ffffff; }
+    .hidden { display: none !important; }
+    main.column { padding-bottom: 32px; }
+    .column { width: 100%; max-width: 960px; margin: 0 auto; padding: 0 20px; }
+    h1 { font-size: 17px; font-weight: 600; }
+    h2 { font-size: 18px; line-height: 1.3; }
+    .soft { color: var(--ink-soft); font-size: 15px; }
 
+    /* Header with the route */
+    .band { background: var(--band); color: #ffffff; padding: 12px 0 64px; }
+    .topbar { display: flex; align-items: center; gap: 12px; }
+    .topbar h1 { flex: 1; }
+    .logo { width: 44px; height: auto; flex: none; }
     .lang-toggle {
       background: rgba(255, 255, 255, 0.14);
       color: #ffffff;
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      border-radius: 999px;
-      padding: 6px 12px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s ease;
-    }
-
-    .lang-toggle:hover {
-      background: rgba(255, 255, 255, 0.22);
-    }
-
-    .safety-banner {
-      background: rgba(255, 255, 255, 0.14);
       border: 1px solid rgba(255, 255, 255, 0.28);
-      color: #ffffff;
-      border-radius: 12px;
-      padding: 10px 14px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 14px;
-      font-size: 12.5px;
-    }
-
-    .timer-pill {
-      background: rgba(45, 0, 90, 0.6);
-      color: #ffffff;
-      font-variant-numeric: tabular-nums;
-      font-weight: 700;
-      padding: 4px 10px;
-      border-radius: 999px;
-      white-space: nowrap;
-      font-size: 12px;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      padding: 18px;
-      margin-bottom: 14px;
-    }
-
-    .card-title {
+      border-radius: var(--round);
+      min-height: 44px;
+      padding: 0 14px;
       font-size: 13px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--text-muted);
-      font-weight: 700;
-      margin-bottom: 12px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .route-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 14px;
-      border-bottom: 1px dashed var(--border);
-      margin-bottom: 14px;
-    }
-
-    .airport-block {
-      min-width: 82px;
-    }
-
-    .airport-block.end {
-      text-align: end;
-    }
-
-    .iata {
-      font-size: 28px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      line-height: 1.1;
-      color: var(--text);
-    }
-
-    .time-text {
-      font-size: 14px;
       font-weight: 600;
-      color: var(--text);
-      margin-top: 2px;
     }
+    /* Arabic letters hang below the line, so the word is lifted to look centred */
+    #langToggle[lang="ar"] { padding-bottom: 7px; }
+    .route { display: flex; align-items: flex-end; justify-content: center; gap: 14px; margin-top: 18px; }
+    .route-code { font-size: clamp(38px, 11vw, 60px); font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+    .route-path { flex: 0 1 300px; min-width: 70px; height: auto; margin-bottom: 14px; }
+    [dir="rtl"] .route-path { transform: scaleX(-1); }
 
-    .date-text {
-      font-size: 12px;
-      color: var(--text-muted);
+    /* One sheet, split into sections by lines */
+    .sheet { background: var(--sheet); border-radius: var(--round-panel); padding: 8px 20px 24px; margin-top: -44px; }
+    .hold { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0; font-size: 15px; }
+    .hold-time { flex: none; text-align: end; color: var(--ink-soft); }
+    .hold-time strong { display: block; color: var(--ink); font-size: 18px; font-variant-numeric: tabular-nums; }
+    .section { border-top: 1px solid var(--line); padding: 20px 0; }
+    .section > h2 { margin-bottom: 10px; }
+
+    .leg-times { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+    .leg-end { text-align: end; }
+    .leg-time { font-size: 28px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .leg-code { font-weight: 600; }
+    .leg-middle { align-self: center; text-align: center; white-space: pre-line; }
+
+    .facts { display: grid; gap: 6px; }
+    .facts > div { display: flex; justify-content: space-between; gap: 16px; }
+    .facts dt { color: var(--ink-soft); }
+    .facts dd { font-weight: 600; text-align: end; overflow-wrap: anywhere; }
+    .facts .total { border-top: 2px solid var(--ink); margin-top: 8px; padding-top: 12px; font-size: 21px; }
+    .facts .total dt { color: var(--ink); font-weight: 700; }
+    .facts .total dd { font-weight: 700; }
+    .rules { padding-inline-start: 20px; }
+
+    .check { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; cursor: pointer; }
+    .check input { flex: none; width: 22px; height: 22px; margin-top: 1px; accent-color: var(--violet); cursor: pointer; }
+    .check strong { display: block; }
+    .care-limits { margin-top: 6px; }
+
+    /* Seat map */
+    .seat-tabs { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 10px; }
+    .seat-tab {
+      background: none;
+      color: var(--ink-soft);
+      border: none;
+      border-bottom: 3px solid transparent;
+      min-height: 44px;
+      font-weight: 600;
     }
-
-    .flight-line {
-      flex: 1;
-      text-align: center;
-      font-size: 12px;
-      color: var(--text-muted);
+    .seat-tab[aria-pressed="true"] { color: var(--violet); border-color: var(--violet); }
+    /* A plane has the same left and right in every language */
+    .seat-map {
+      direction: ltr;
+      max-height: 330px;
+      overflow: auto;
+      margin-top: 12px;
+      padding: 18px 8px;
+      background: var(--paper);
+      border-radius: var(--round-panel);
     }
-
-    .flight-track {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin: 4px 0;
-    }
-
-    .flight-track::before,
-    .flight-track::after {
-      content: "";
-      flex: 1;
-      height: 1.5px;
-      background: #d9c8e8;
-    }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
+    .seat-row { display: flex; gap: 18px; width: max-content; margin: 0 auto 5px; }
+    .seat-row.exit { margin-top: 12px; }
+    .seat-section { display: flex; gap: 4px; }
+    .seat, .seat-space { width: 34px; height: 34px; flex: none; }
+    .seat {
+      border: 1.5px solid var(--violet);
+      border-radius: 10px 10px 6px 6px;
+      background: #ffffff;
+      color: var(--violet);
       font-size: 12px;
       font-weight: 600;
-      padding: 4px 10px;
-      border-radius: 999px;
+      padding: 0;
     }
-
-    .pill-emerald {
-      background: var(--emerald-bg);
-      color: var(--emerald);
+    .seat:disabled { background: #e6deed; border-color: #e6deed; color: #6b5a7b; cursor: not-allowed; }
+    .seat[aria-pressed="true"] { background: var(--violet); color: #ffffff; }
+    .seat-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 10px; font-size: 14px; color: var(--ink-soft); }
+    .seat-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .seat-legend i { width: 14px; height: 14px; border-radius: 5px 5px 3px 3px; border: 1.5px solid var(--violet); }
+    .seat-legend .is-picked { background: var(--violet); }
+    .seat-legend .is-taken { background: #e6deed; border-color: #e6deed; }
+    .seat-picked { margin-top: 10px; }
+    .seat-picked button {
+      background: none;
+      border: none;
+      color: var(--violet);
+      font-weight: 600;
+      text-decoration: underline;
+      min-height: 44px;
+      padding: 0 6px;
     }
-
-    .pill-amber {
-      background: var(--amber-bg);
-      color: var(--amber);
-    }
-
-    .pill-slate {
-      background: #f3eaf9;
-      color: #52009e;
-    }
-
-    .pill-danger {
-      background: var(--danger-bg);
-      color: var(--danger);
-    }
-
-    .meta-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-
-    .meta-box {
-      background: var(--surface-muted);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 10px 12px;
-    }
-
-    .meta-label {
-      font-size: 11.5px;
-      color: var(--text-muted);
-      margin-bottom: 2px;
-    }
-
-    .meta-value {
-      font-size: 13.5px;
-      font-weight: 700;
-      color: var(--text);
-    }
-
-    .rule-list {
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      font-size: 13.5px;
-    }
-
-    .rule-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      color: var(--text);
-    }
-
-    .price-rows {
-      display: flex;
-      flex-direction: column;
-      gap: 9px;
-      font-size: 14px;
-    }
-
-    .price-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      color: var(--text-muted);
-    }
-
-    .price-row.total {
-      margin-top: 6px;
-      padding-top: 12px;
-      border-top: 1.5px solid var(--border);
-      color: var(--text);
-      font-weight: 800;
-      font-size: 18px;
-    }
-
-    .payment-box {
-      background: var(--surface-muted);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px 14px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 14px;
-    }
-
-    .payment-label {
-      font-size: 13.5px;
-      font-weight: 700;
-    }
-
-    .payment-sub {
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-
-    .consent-row {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      font-size: 13px;
-      color: var(--text-muted);
-      margin-bottom: 16px;
-      cursor: pointer;
-    }
-
-    .consent-row input {
-      margin-top: 3px;
-      width: 17px;
-      height: 17px;
-      accent-color: var(--primary);
-      cursor: pointer;
-    }
+    .seat-notes { font-size: 14px; color: var(--ink-soft); }
 
     .btn-primary {
-      width: 100%;
-      border: none;
-      border-radius: 12px;
-      background: var(--brand-gradient);
-      color: #ffffff;
-      font-size: 16px;
-      font-weight: 700;
-      padding: 15px 18px;
-      cursor: pointer;
-      display: inline-flex;
+      display: flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      transition: filter 0.15s ease, transform 0.08s ease;
-    }
-
-    .back-to-chat {
-      margin-top: 16px;
+      gap: 10px;
+      width: 100%;
+      min-height: 52px;
+      margin-top: 8px;
+      padding: 12px 18px;
+      border: none;
+      border-radius: var(--round-panel);
+      background: var(--violet);
+      color: #ffffff;
+      font-size: 17px;
+      font-weight: 700;
       text-decoration: none;
     }
+    .btn-primary:hover:not(:disabled) { background: var(--violet-deep); }
+    .btn-primary:disabled { background: #e6deed; color: #6b5a7b; cursor: not-allowed; }
+    .test-note { margin-top: 12px; font-size: 14px; color: var(--ink-soft); }
+    .error-banner { display: none; background: var(--danger-bg); border-radius: var(--round); color: var(--danger); padding: 12px 18px; margin: 8px 0 16px; }
 
-    .btn-primary:hover:not(:disabled) {
-      filter: brightness(1.12);
-    }
-
-    .btn-primary:active:not(:disabled) {
-      transform: scale(0.99);
-    }
-
-    .btn-primary:disabled {
-      opacity: 0.55;
-      cursor: not-allowed;
-    }
-
-    .sandbox-note {
-      text-align: center;
-      font-size: 11.5px;
-      color: var(--text-muted);
-      margin-top: 10px;
-    }
-
-    .status-card {
-      text-align: center;
-      padding: 28px 20px;
-    }
-
-    .status-icon {
-      font-size: 42px;
-      margin-bottom: 10px;
-    }
-
-    .pnr-box {
-      background: var(--brand-gradient);
-      color: #ffffff;
-      border-radius: 14px;
-      padding: 18px;
-      margin: 16px 0;
-      text-align: center;
-    }
-
-    .pnr-label {
-      font-size: 11.5px;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-      color: #f3e0fa;
-    }
-
-    .pnr-code {
-      font-size: 34px;
-      font-weight: 900;
-      letter-spacing: 0.16em;
-      margin: 6px 0;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-
-    .pnr-meta {
-      font-size: 12px;
-      color: #f3e0fa;
-    }
-
-    .upsell-card {
-      background: #f8eefc;
-      border: 1px solid #e3c8f0;
-      border-radius: 14px;
-      padding: 14px;
-      text-align: start;
-      margin-top: 14px;
-    }
-
-    .upsell-text {
-      font-size: 13px;
-      color: var(--text);
-      white-space: pre-line;
-    }
-
-    .error-banner {
-      background: var(--danger-bg);
-      border: 1px solid #fecaca;
-      color: var(--danger);
-      border-radius: 12px;
-      padding: 12px 14px;
-      font-size: 13px;
-      margin-bottom: 12px;
-      display: none;
-    }
+    .message { padding-top: 28px; }
+    .message h2 { font-size: 26px; margin-bottom: 8px; }
+    .message .btn-primary { margin-top: 24px; }
+    .pnr { margin: 24px 0; }
+    .pnr-code { font-size: clamp(40px, 13vw, 60px); font-weight: 700; line-height: 1.15; letter-spacing: 0.04em; color: var(--violet); }
+    #whatsappStatus { margin-top: 16px; }
 
     .spinner {
       width: 18px;
       height: 18px;
-      border: 2.5px solid rgba(255, 255, 255, 0.35);
-      border-top-color: #ffffff;
+      border: 2.5px solid #bba8cc;
+      border-top-color: var(--violet);
       border-radius: 50%;
       animation: spin 0.7s linear infinite;
-      display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+    @media (max-width: 480px) {
+      .column { padding: 0 12px; }
+      .sheet { padding-inline: 16px; }
+      .seat-map { padding: 16px 4px; }
+      .seat-row { gap: 10px; }
+      .seat-section { gap: 3px; }
+      .seat, .seat-space { width: 28px; }
+      .seat { font-size: 11px; }
     }
 
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-
-    .hidden {
-      display: none !important;
+    /* On a computer, the price stays next to the choices that change it */
+    @media (min-width: 860px) {
+      .sheet { padding: 12px 36px 32px; }
+      .split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 44px; border-top: 1px solid var(--line); }
+      .split .section:first-child, .split > .pay { border-top: none; }
+      .pay { position: sticky; top: 0; align-self: start; }
+      .message { max-width: 620px; }
     }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="topbar">
-      <div class="brand">
-        <span class="brand-icon">✈</span>
-        <span data-i18n="brand">Najm | Confirm and pay</span>
+  <header class="band">
+    <div class="column">
+      <div class="topbar">
+        <svg class="logo" viewBox="0 0 510 358" fill="#fff" aria-hidden="true">
+          <path d="M28.0851 0H141.847C158.319 0 177.28 11.8503 183.797 25.715L240.442 146.232C223.851 150.498 176.924 166.97 161.519 174.673L144.099 138.055L133.315 187.945C96.5795 206.55 51.43 238.783 24.293 271.015L73.2345 60.0808C82.1222 21.686 54.8666 9.00619 28.0851 0Z" />
+          <path d="M324.341 0H415.944L387.74 121.821C356.1 124.665 324.578 128.575 293.294 133.789L324.341 0Z" />
+          <path d="M376.957 158.201L344.724 297.086C339.154 321.497 342.472 343.539 387.74 357.048H272.2C255.965 357.048 238.546 343.776 232.265 330.266L193.396 247.552C214.253 228.591 238.309 213.304 263.787 199.795L272.911 220.77L280.021 191.855C309.647 176.806 344.131 165.074 376.957 158.201Z" />
+          <path d="M0 357.048C70.3905 186.049 296.967 132.486 445.806 133.552C322.919 142.796 151.209 205.246 92.0764 357.048H61.9768C98.9496 260.943 173.369 213.068 231.317 181.901C165.785 202.876 70.6275 257.269 31.4032 357.048H0Z" />
+          <path d="M434.549 110.207L509.205 127.153L437.393 155.831L453.035 132.249L434.549 110.207Z" />
+        </svg>
+        <h1 data-i18n="pageTitle">Confirm and pay</h1>
+        <button id="langToggle" class="lang-toggle" type="button">عربي</button>
       </div>
-      <button id="langToggle" class="lang-toggle" type="button">عربي</button>
-    </div>
-
-    <div id="safetyBanner" class="safety-banner">
-      <span data-i18n="safetyBanner">🔒 Nothing is booked until you tap Confirm &amp; Pay.</span>
-      <span id="countdownPill" class="timer-pill">--:--</span>
-    </div>
-
-    <!-- Loading state -->
-    <div id="loadingState" class="card status-card">
-      <div class="status-icon">✈️</div>
-      <h2 data-i18n="loadingTitle">Loading your flight...</h2>
-      <p style="color: var(--text-muted); margin-top: 6px; font-size: 13.5px;" data-i18n="loadingSub">
-        This takes a few seconds.
-      </p>
-    </div>
-
-    <!-- Error / Expired state -->
-    <div id="errorState" class="card status-card hidden">
-      <div id="errorIcon" class="status-icon">⏰</div>
-      <h2 id="errorTitle">Link not available</h2>
-      <p id="errorMessage" style="color: var(--text-muted); margin-top: 8px; font-size: 14px;"></p>
-      <p style="margin-top: 14px; font-size: 13px; color: var(--primary); font-weight: 600;" data-i18n="returnWhatsapp">
-        Go back to the chat to continue.
-      </p>
-      <a class="btn-primary back-to-chat hidden" href="/chat" data-i18n="backToChat">Back to the chat</a>
-    </div>
-
-    <!-- Active Pending Checkout -->
-    <div id="checkoutView" class="hidden">
-      <div id="inlineError" class="error-banner"></div>
-
-      <!-- Flight Itinerary Card -->
-      <div class="card">
-        <div class="card-title">
-          <span data-i18n="itineraryTitle">Your flight</span>
-          <span id="stopsBadge" class="pill pill-emerald">Direct</span>
-        </div>
-
-        <div class="route-header">
-          <div class="airport-block">
-            <div id="originIata" class="iata">---</div>
-            <div id="depTime" class="time-text">--:--</div>
-            <div id="depDate" class="date-text">----</div>
-          </div>
-
-          <div class="flight-line">
-            <div id="airlineLabel" style="font-weight: 700; color: var(--text);">--</div>
-            <div class="flight-track">✈</div>
-            <div id="durationLabel">--</div>
-          </div>
-
-          <div class="airport-block end">
-            <div id="destIata" class="iata">---</div>
-            <div id="arrTime" class="time-text">--:--</div>
-            <div id="arrDate" class="date-text">----</div>
-          </div>
-        </div>
-
-        <div class="meta-grid">
-          <div class="meta-box">
-            <div class="meta-label" data-i18n="flightNumberLabel">Flight number</div>
-            <div id="flightNumber" class="meta-value">--</div>
-          </div>
-          <div class="meta-box">
-            <div class="meta-label" data-i18n="baggageLabel">Checked bags</div>
-            <div id="baggageValue" class="meta-value">--</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Return Flight Card (round trips only) -->
-      <div id="returnCard" class="card hidden">
-        <div class="card-title">
-          <span data-i18n="returnTitle">Return flight</span>
-          <span id="returnStopsBadge" class="pill pill-emerald">Direct</span>
-        </div>
-
-        <div class="route-header">
-          <div class="airport-block">
-            <div id="returnOriginIata" class="iata">---</div>
-            <div id="returnDepTime" class="time-text">--:--</div>
-            <div id="returnDepDate" class="date-text">----</div>
-          </div>
-
-          <div class="flight-line">
-            <div id="returnAirlineLabel" style="font-weight: 700; color: var(--text);">--</div>
-            <div class="flight-track">✈</div>
-            <div id="returnDurationLabel">--</div>
-          </div>
-
-          <div class="airport-block end">
-            <div id="returnDestIata" class="iata">---</div>
-            <div id="returnArrTime" class="time-text">--:--</div>
-            <div id="returnArrDate" class="date-text">----</div>
-          </div>
-        </div>
-
-        <div class="meta-box">
-          <div class="meta-label" data-i18n="flightNumberLabel">Flight number</div>
-          <div id="returnFlightNumber" class="meta-value">--</div>
-        </div>
-      </div>
-
-      <!-- Traveler Card -->
-      <div class="card">
-        <div class="card-title">
-          <span data-i18n="passengerTitle">Traveler</span>
-        </div>
-        <div class="meta-grid">
-          <div class="meta-box">
-            <div class="meta-label" data-i18n="passengerNameLabel">Name</div>
-            <div id="passengerName" class="meta-value">--</div>
-          </div>
-          <div class="meta-box">
-            <div id="passengerDocLabel" class="meta-label">Email</div>
-            <div id="passengerDoc" class="meta-value">--</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Fare Rules Card -->
-      <div class="card">
-        <div class="card-title">
-          <span data-i18n="fareRulesTitle">Change and refund rules</span>
-          <span id="refundBadge" class="pill pill-amber">--</span>
-        </div>
-        <ul class="rule-list">
-          <li class="rule-item"><span>•</span><span id="refundRuleText">--</span></li>
-          <li class="rule-item"><span>•</span><span id="changeRuleText">--</span></li>
-        </ul>
-      </div>
-
-      <!-- Price Details & Confirm Card -->
-      <div class="card">
-        <div class="card-title">
-          <span data-i18n="trueCostTitle">Price details</span>
-          <span class="pill pill-emerald" data-i18n="noHiddenFees">No hidden fees</span>
-        </div>
-
-        <div class="price-rows" style="margin-bottom: 16px;">
-          <div class="price-row">
-            <span data-i18n="baseFareLabel">Fare and taxes</span>
-            <strong id="baseFareValue">--</strong>
-          </div>
-          <div id="bagFeeRow" class="price-row">
-            <span data-i18n="bagFeeLabel">Extra bags</span>
-            <strong id="bagFeeValue">--</strong>
-          </div>
-          <div class="price-row">
-            <span data-i18n="conciergeFeeLabel">Service fee</span>
-            <strong id="conciergeFeeValue">--</strong>
-          </div>
-          <div class="price-row total">
-            <span data-i18n="totalLabel">Total</span>
-            <span id="totalCostValue">--</span>
-          </div>
-        </div>
-
-        <div class="payment-box">
-          <div>
-            <div class="payment-label" data-i18n="paymentMethodTitle">Test payment</div>
-            <div class="payment-sub" data-i18n="paymentMethodSub">No real card is charged</div>
-          </div>
-        </div>
-
-        <label class="consent-row">
-          <input id="rulesCheckbox" type="checkbox" />
-          <span data-i18n="consentText">
-            The traveler details are correct, and I accept the total price and the change and refund rules.
-          </span>
-        </label>
-
-        <button id="confirmBtn" class="btn-primary" type="button" disabled>
-          <span id="confirmBtnText" data-i18n="confirmBtn">Confirm &amp; Pay</span>
-        </button>
-
-        <p class="sandbox-note" data-i18n="sandboxNote">
-          This is a test version. We never ask for your card number.
-        </p>
+      <div id="route" class="route hidden">
+        <span id="routeFrom" class="route-code"></span>
+        <!-- The curve and star of the logo, from one airport to the other -->
+        <svg class="route-path" viewBox="0 0 300 70" fill="#fff" aria-hidden="true">
+          <path d="M0 68C58 22 150 4 262 14C156 12 66 30 6 68Z" />
+          <path transform="translate(262 -4) scale(0.42)" d="M0 0L74.7 16.9L2.8 45.6L18.5 22L0 0Z" />
+        </svg>
+        <span id="routeTo" class="route-code"></span>
       </div>
     </div>
+  </header>
 
-    <!-- Confirmed PNR View -->
-    <div id="confirmedView" class="card status-card hidden">
-      <div class="status-icon">✅</div>
-      <h2 data-i18n="confirmedTitle">Your flight is booked</h2>
-      <p style="color: var(--text-muted); font-size: 14px; margin-top: 4px;" data-i18n="confirmedSub">
-        Keep your booking number. You need it to check in.
-      </p>
-
-      <div class="pnr-box">
-        <div class="pnr-label" data-i18n="pnrLabel">Booking number (PNR)</div>
-        <div id="pnrCode" class="pnr-code">------</div>
-        <div id="orderMeta" class="pnr-meta">--</div>
+  <main class="column">
+    <div class="sheet">
+      <div id="loadingState" class="message" role="status">
+        <h2 data-i18n="loadingTitle">Loading your flight...</h2>
+        <p class="soft" data-i18n="loadingSub">This takes a few seconds.</p>
       </div>
 
-      <div id="whatsappStatusPill" class="pill pill-emerald" style="margin-bottom: 10px;">
-        Sent to your chat
+      <div id="errorState" class="message hidden" role="alert">
+        <h2 id="errorTitle"></h2>
+        <p id="errorMessage"></p>
+        <p class="soft" data-i18n="returnWhatsapp">Go back to the chat to continue.</p>
+        <a class="btn-primary back-to-chat hidden" href="/chat" data-i18n="backToChat">Back to the chat</a>
       </div>
 
-      <div id="upsellBox" class="upsell-card hidden">
-        <div id="upsellText" class="upsell-text"></div>
+      <div id="checkoutView" class="hidden">
+        <div class="hold">
+          <span data-i18n="safetyBanner">Nothing is booked until you tap Confirm &amp; Pay.</span>
+          <span class="hold-time"><span data-i18n="timeLeft">Time left</span> <strong id="countdown">--:--</strong></span>
+        </div>
+        <div class="split">
+        <div>
+          <section class="section">
+            <h2 data-i18n="itineraryTitle">Your flight</h2>
+            <div class="leg-times">
+              <div>
+                <div id="depTime" class="leg-time">--:--</div>
+                <div id="originIata" class="leg-code">---</div>
+                <div id="depDate" class="soft">--</div>
+              </div>
+              <div id="durationLabel" class="leg-middle soft">--</div>
+              <div class="leg-end">
+                <div id="arrTime" class="leg-time">--:--</div>
+                <div id="destIata" class="leg-code">---</div>
+                <div id="arrDate" class="soft">--</div>
+              </div>
+            </div>
+            <dl class="facts">
+              <div><dt data-i18n="airlineLabel">Airline</dt><dd id="airlineName">--</dd></div>
+              <div><dt data-i18n="flightNumberLabel">Flight number</dt><dd id="flightNumber">--</dd></div>
+              <div><dt data-i18n="baggageLabel">Checked bags</dt><dd id="baggageValue">--</dd></div>
+            </dl>
+          </section>
+
+          <section id="returnCard" class="section hidden">
+            <h2 data-i18n="returnTitle">Return flight</h2>
+            <div class="leg-times">
+              <div>
+                <div id="returnDepTime" class="leg-time">--:--</div>
+                <div id="returnOriginIata" class="leg-code">---</div>
+                <div id="returnDepDate" class="soft">--</div>
+              </div>
+              <div id="returnDurationLabel" class="leg-middle soft">--</div>
+              <div class="leg-end">
+                <div id="returnArrTime" class="leg-time">--:--</div>
+                <div id="returnDestIata" class="leg-code">---</div>
+                <div id="returnArrDate" class="soft">--</div>
+              </div>
+            </div>
+            <dl class="facts">
+              <div><dt data-i18n="airlineLabel">Airline</dt><dd id="returnAirlineName">--</dd></div>
+              <div><dt data-i18n="flightNumberLabel">Flight number</dt><dd id="returnFlightNumber">--</dd></div>
+            </dl>
+          </section>
+
+          <section class="section">
+            <h2 data-i18n="passengerTitle">Traveler</h2>
+            <dl class="facts">
+              <div><dt data-i18n="passengerNameLabel">Name</dt><dd id="passengerName">--</dd></div>
+              <div><dt id="passengerDocLabel">Email</dt><dd id="passengerDoc">--</dd></div>
+            </dl>
+          </section>
+
+          <section class="section">
+            <h2 data-i18n="fareRulesTitle">Change and refund rules</h2>
+            <ul class="rules">
+              <li id="refundRuleText">--</li>
+              <li id="changeRuleText">--</li>
+            </ul>
+          </section>
+
+          <section class="section">
+            <h2 data-i18n="seatTitle">Choose your seat (optional)</h2>
+            <p id="seatMessage" class="soft" role="status"></p>
+            <div id="seatPicker" class="hidden">
+              <div id="seatTabs" class="seat-tabs"></div>
+              <div id="seatMap" class="seat-map"></div>
+              <div class="seat-legend">
+                <span><i></i><span data-i18n="seatFree">Available</span></span>
+                <span><i class="is-picked"></i><span data-i18n="seatPicked">Your seat</span></span>
+                <span><i class="is-taken"></i><span data-i18n="seatTaken">Taken</span></span>
+              </div>
+              <div id="seatPickedList" aria-live="polite"></div>
+            </div>
+          </section>
+
+          <section class="section">
+            <h2 id="careTitle"></h2>
+            <p id="careText"></p>
+            <label id="careChoice" class="check">
+              <input id="careCheckbox" type="checkbox" />
+              <strong id="careLabel"></strong>
+            </label>
+            <p class="soft care-limits" data-i18n="careLimits"></p>
+          </section>
+        </div>
+
+        <section class="section pay">
+          <div id="inlineError" class="error-banner" role="alert"></div>
+          <h2 data-i18n="trueCostTitle">Price details</h2>
+          <dl class="facts">
+            <div><dt data-i18n="baseFareLabel">Fare and taxes</dt><dd id="baseFareValue">--</dd></div>
+            <div id="bagFeeRow"><dt data-i18n="bagFeeLabel">Extra bags</dt><dd id="bagFeeValue">--</dd></div>
+            <div><dt data-i18n="conciergeFeeLabel">Service fee</dt><dd id="conciergeFeeValue">--</dd></div>
+            <div id="seatFeeRow" class="hidden"><dt data-i18n="seatFeeLabel">Seats</dt><dd id="seatFeeValue">--</dd></div>
+            <div id="careFeeRow" class="hidden"><dt data-i18n="careTitle">Disruption care</dt><dd id="careFeeValue">--</dd></div>
+            <div class="total"><dt data-i18n="totalLabel">Total</dt><dd id="totalCostValue" aria-live="polite">--</dd></div>
+          </dl>
+          <label class="check">
+            <input id="rulesCheckbox" type="checkbox" />
+            <span data-i18n="consentText"></span>
+          </label>
+          <button id="confirmBtn" class="btn-primary" type="button" disabled>
+            <span id="confirmSpinner" class="spinner hidden"></span>
+            <span id="confirmBtnText" data-i18n="confirmBtn">Confirm &amp; Pay</span>
+          </button>
+          <p class="test-note" data-i18n="sandboxNote"></p>
+        </section>
+        </div>
       </div>
 
-      <a class="btn-primary back-to-chat hidden" href="/chat" data-i18n="backToChat">Back to the chat</a>
+      <div id="confirmedView" class="message hidden">
+        <h2 data-i18n="confirmedTitle">Your flight is booked</h2>
+        <p data-i18n="confirmedSub">Keep your booking number. You need it to check in.</p>
+        <div class="pnr">
+          <div data-i18n="pnrLabel">Booking number (PNR)</div>
+          <div id="pnrCode" class="pnr-code">------</div>
+        </div>
+        <dl id="orderFacts" class="facts"></dl>
+        <p id="whatsappStatus" class="soft"></p>
+        <a class="btn-primary back-to-chat hidden" href="/chat" data-i18n="backToChat">Back to the chat</a>
+      </div>
     </div>
-  </div>
+  </main>
 
   <script>
     const I18N = {
       en: {
-        brand: "Najm | Confirm and pay",
+        pageTitle: "Confirm and pay",
         toggle: "عربي",
-        safetyBanner: "🔒 Nothing is booked until you tap Confirm & Pay.",
+        safetyBanner: "Nothing is booked until you tap Confirm & Pay.",
+        timeLeft: "Time left",
         loadingTitle: "Loading your flight...",
         loadingSub: "This takes a few seconds.",
         returnWhatsapp: "Go back to the chat to continue.",
@@ -684,6 +389,7 @@
         itineraryTitle: "Your flight",
         outboundTitle: "Outbound flight",
         returnTitle: "Return flight",
+        airlineLabel: "Airline",
         flightNumberLabel: "Flight number",
         baggageLabel: "Checked bags",
         passengerTitle: "Traveler",
@@ -692,25 +398,38 @@
         emailLabel: "Email",
         fareRulesTitle: "Change and refund rules",
         trueCostTitle: "Price details",
-        noHiddenFees: "No hidden fees",
         baseFareLabel: "Fare and taxes",
         bagFeeLabel: "Extra bags",
         conciergeFeeLabel: "Service fee",
+        seatTitle: "Choose your seat (optional)",
+        seatFree: "Available",
+        seatPicked: "Your seat",
+        seatTaken: "Taken",
+        seatFeeLabel: "Seats",
+        seatsLoading: "Loading seats...",
+        seatsNone: "This flight has no seat choice here. Ask the airline for your seat at check-in.",
+        seatsIntro: (fee) => `Tap a seat to add it. Prices include our ${fee} fee for each paid seat.`,
+        seatLabel: (seat, price) => `Seat ${seat}, ${price}`,
+        seatNoCharge: "free",
+        seatRemove: "Remove",
+        careTitle: "Disruption care",
+        careOptional: "Disruption care (optional)",
+        careOffer: "If the airline cancels your flight or delays it by 2 hours or more, we charge no service fee on the new flight you choose. Without it, our normal service fee applies.",
+        careIncluded: "Included with your business or first class ticket. If the airline cancels your flight or delays it by 2 hours or more, we charge no service fee on the new flight you choose.",
+        careAdd: (price) => `Add disruption care for ${price}`,
+        careLimits: "You still pay for the new ticket, and the refund for the old one depends on the airline's rules. This is a service, not insurance.",
+        careYes: "Included",
         totalLabel: "Total",
-        paymentMethodTitle: "Test payment",
-        paymentMethodSub: "No real card is charged",
         consentText: "The traveler details are correct, and I accept the total price and the change and refund rules.",
         confirmBtn: "Confirm & Pay",
         confirmingBtn: "Booking your flight...",
-        sandboxNote: "This is a test version. We never ask for your card number.",
+        sandboxNote: "This is a test payment: no real card is charged, and we never ask for your card number.",
         confirmedTitle: "Your flight is booked",
         confirmedSub: "Keep your booking number. You need it to check in.",
         pnrLabel: "Booking number (PNR)",
         pnrInChat: "See your chat",
         direct: "Direct",
         stops: (n) => `${n} stop${n > 1 ? "s" : ""}`,
-        refundable: "Refundable",
-        nonRefundable: "Non-refundable",
         refundFree: "You can get a refund before departure, with no airline fee.",
         refundWithFee: (fee) => `You can get a refund before departure. Airline fee: ${fee}.`,
         refundNone: "No refund if you cancel.",
@@ -732,9 +451,10 @@
           extra > 0 ? `${included} included + ${extra} extra` : included > 0 ? `${included} included` : "None",
       },
       ar: {
-        brand: "نجم | التأكيد والدفع",
+        pageTitle: "التأكيد والدفع",
         toggle: "EN",
-        safetyBanner: "🔒 لا يتم الحجز إلا بعد الضغط على تأكيد والدفع.",
+        safetyBanner: "لا يتم الحجز إلا بعد الضغط على تأكيد والدفع.",
+        timeLeft: "الوقت المتبقي",
         loadingTitle: "جاري تحميل رحلتك...",
         loadingSub: "يستغرق هذا بضع ثوانٍ.",
         returnWhatsapp: "ارجع إلى المحادثة للمتابعة.",
@@ -742,6 +462,7 @@
         itineraryTitle: "رحلتك",
         outboundTitle: "رحلة الذهاب",
         returnTitle: "رحلة العودة",
+        airlineLabel: "شركة الطيران",
         flightNumberLabel: "رقم الرحلة",
         baggageLabel: "الشنط المسجلة",
         passengerTitle: "المسافر",
@@ -750,25 +471,38 @@
         emailLabel: "الإيميل",
         fareRulesTitle: "شروط التغيير والاسترداد",
         trueCostTitle: "تفاصيل السعر",
-        noHiddenFees: "بدون رسوم مخفية",
         baseFareLabel: "التذكرة والضرائب",
         bagFeeLabel: "الشنط الإضافية",
         conciergeFeeLabel: "رسوم الخدمة",
+        seatTitle: "اختر مقعدك (اختياري)",
+        seatFree: "متاح",
+        seatPicked: "مقعدك",
+        seatTaken: "محجوز",
+        seatFeeLabel: "المقاعد",
+        seatsLoading: "جاري تحميل المقاعد...",
+        seatsNone: "لا يتوفر اختيار المقعد لهذه الرحلة هنا. اطلب مقعدك من شركة الطيران عند تسجيل الوصول.",
+        seatsIntro: (fee) => `اضغط على مقعد لإضافته. الأسعار تشمل رسومنا وهي ${fee} لكل مقعد مدفوع.`,
+        seatLabel: (seat, price) => `المقعد ${seat}، ${price}`,
+        seatNoCharge: "مجاني",
+        seatRemove: "إزالة",
+        careTitle: "رعاية تغيّر الرحلات",
+        careOptional: "رعاية تغيّر الرحلات (اختياري)",
+        careOffer: "إذا ألغت شركة الطيران رحلتك أو أخّرتها ساعتين أو أكثر، لا نأخذ رسوم خدمة على الرحلة الجديدة التي تختارها. بدونها تُطبق رسوم الخدمة العادية.",
+        careIncluded: "مشمولة مع تذكرة درجة الأعمال أو الدرجة الأولى. إذا ألغت شركة الطيران رحلتك أو أخّرتها ساعتين أو أكثر، لا نأخذ رسوم خدمة على الرحلة الجديدة التي تختارها.",
+        careAdd: (price) => `إضافة رعاية تغيّر الرحلات مقابل ${price}`,
+        careLimits: "تدفع ثمن التذكرة الجديدة في كل الأحوال، ويعتمد استرداد القديمة على شروط شركة الطيران. هذه خدمة وليست تأميناً.",
+        careYes: "مشمولة",
         totalLabel: "الإجمالي",
-        paymentMethodTitle: "دفع تجريبي",
-        paymentMethodSub: "لا يتم خصم أي مبلغ من بطاقة حقيقية",
         consentText: "بيانات المسافر صحيحة، وأوافق على السعر الإجمالي وشروط التغيير والاسترداد.",
         confirmBtn: "تأكيد والدفع",
         confirmingBtn: "جاري حجز رحلتك...",
-        sandboxNote: "هذه نسخة تجريبية. لا نطلب رقم بطاقتك أبداً.",
+        sandboxNote: "هذا دفع تجريبي: لا يتم خصم أي مبلغ من بطاقة حقيقية، ولا نطلب رقم بطاقتك أبداً.",
         confirmedTitle: "تم حجز رحلتك",
         confirmedSub: "احتفظ برقم الحجز، ستحتاجه عند تسجيل الوصول.",
         pnrLabel: "رقم الحجز (PNR)",
         pnrInChat: "راجع المحادثة",
         direct: "مباشرة",
         stops: (n) => `عدد التوقفات: ${n}`,
-        refundable: "قابلة للاسترداد",
-        nonRefundable: "غير قابلة للاسترداد",
         refundFree: "يمكنك استرداد المبلغ قبل المغادرة بدون رسوم من شركة الطيران.",
         refundWithFee: (fee) => `يمكنك استرداد المبلغ قبل المغادرة. رسوم شركة الطيران: ${fee}.`,
         refundNone: "لا يوجد استرداد عند الإلغاء.",
@@ -796,6 +530,11 @@
     let sessionPayload = null;
     let countdownInterval = null;
     let isExpired = false;
+    let isPaying = false;
+    let seatData = null; // Null while loading
+    let seatFlightIndex = 0;
+    let wantsCare = false; // Never on unless the traveler ticks it
+    const pickedSeats = new Map(); // One seat per flight, by segment ID
 
     const pathParts = window.location.pathname.split("/").filter(Boolean);
     const token = pathParts[pathParts.length - 1] || new URLSearchParams(window.location.search).get("token") || "";
@@ -805,6 +544,7 @@
       document.documentElement.lang = currentLang;
       document.documentElement.dir = currentLang === "ar" ? "rtl" : "ltr";
       document.getElementById("langToggle").textContent = dict.toggle;
+      document.getElementById("langToggle").lang = currentLang === "ar" ? "en" : "ar";
 
       document.querySelectorAll("[data-i18n]").forEach((el) => {
         const key = el.getAttribute("data-i18n");
@@ -813,9 +553,8 @@
         }
       });
 
-      if (sessionPayload) {
-        renderSessionData(sessionPayload);
-      }
+      if (sessionPayload) renderSessionData(sessionPayload);
+      if (confirmedOrder) showConfirmed(confirmedOrder);
     }
 
     function formatMoney(amount, currency) {
@@ -835,7 +574,6 @@
         weekday: "short",
         month: "short",
         day: "numeric",
-        year: "numeric",
       });
     }
 
@@ -845,27 +583,13 @@
       return currentLang === "ar" ? `${h}س ${m}د` : `${h}h ${m}m`;
     }
 
-    function showError(title, message, icon = "⏰") {
+    function showError(title, message) {
       document.getElementById("loadingState").classList.add("hidden");
       document.getElementById("checkoutView").classList.add("hidden");
       document.getElementById("confirmedView").classList.add("hidden");
-      document.getElementById("errorIcon").textContent = icon;
       document.getElementById("errorTitle").textContent = title;
       document.getElementById("errorMessage").textContent = message;
       document.getElementById("errorState").classList.remove("hidden");
-    }
-
-    function formatWhatsAppMarkupToHtml(rawText) {
-      const escaped = String(rawText)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-
-      return escaped
-        .replace(/\*([^*]+)\*/g, "<strong>$1</strong>")
-        .replace(/_([^_]+)_/g, "<em>$1</em>");
     }
 
     function formatChangeRule(rules) {
@@ -894,41 +618,51 @@
       set("depDate", formatDate(leg.departureTime));
       set("arrTime", formatTime(leg.arrivalTime));
       set("arrDate", formatDate(leg.arrivalTime));
-      set("airlineLabel", airlineName);
-      set("durationLabel", formatDuration(leg.durationMinutes));
+      set("airlineName", airlineName);
+      const stops = leg.stops === 0 ? dict.direct : dict.stops(leg.stops);
+      set("durationLabel", `${formatDuration(leg.durationMinutes)}\n${stops}`);
       set("flightNumber", leg.flightNumber);
-      set("stopsBadge", leg.stops === 0 ? dict.direct : dict.stops(leg.stops));
-      document.getElementById(prefix ? "returnStopsBadge" : "stopsBadge").className =
-        leg.stops === 0 ? "pill pill-emerald" : "pill pill-amber";
     }
 
+    function renderRoute(flight) {
+      document.getElementById("routeFrom").textContent = flight.originIata;
+      document.getElementById("routeTo").textContent = flight.destinationIata;
+      document.getElementById("route").classList.remove("hidden");
+    }
+
+    let confirmedOrder = null;
+
     function showConfirmed(orderData) {
+      confirmedOrder = orderData;
       const dict = I18N[currentLang];
       if (countdownInterval) clearInterval(countdownInterval);
-      document.getElementById("safetyBanner").classList.add("hidden");
       document.getElementById("loadingState").classList.add("hidden");
       document.getElementById("checkoutView").classList.add("hidden");
       document.getElementById("errorState").classList.add("hidden");
 
       document.getElementById("pnrCode").textContent = orderData.bookingReferencePNR || dict.pnrInChat;
-      const route = `${orderData.originIata || ""} → ${orderData.destinationIata || ""}`;
+      const routeOf = (leg) => `${leg.flightNumber} (${leg.originIata} - ${leg.destinationIata})`;
       const back = orderData.returnFlight;
-      document.getElementById("orderMeta").textContent = [
-        orderData.airlineName,
-        `${orderData.flightNumber || ""} ${route}`,
-        back ? `${back.flightNumber} ${back.originIata} → ${back.destinationIata}` : "",
-      ].filter(Boolean).join(" • ");
-
-      const waPill = document.getElementById("whatsappStatusPill");
-      waPill.textContent = orderData.whatsappDelivered ? dict.whatsappSent : dict.whatsappNotSent;
-      waPill.className = orderData.whatsappDelivered ? "pill pill-emerald" : "pill pill-slate";
-
-      if (orderData.upsellMessage) {
-        document.getElementById("upsellText").innerHTML = formatWhatsAppMarkupToHtml(
-          orderData.upsellMessage
-        );
-        document.getElementById("upsellBox").classList.remove("hidden");
-      }
+      const facts = [
+        [dict.airlineLabel, orderData.airlineName],
+        [back ? dict.outboundTitle : dict.flightNumberLabel, routeOf(orderData)],
+        ...(back ? [[dict.returnTitle, routeOf(back)]] : []),
+        ...(orderData.seats?.length ? [[dict.seatFeeLabel, orderData.seats.map((s) => s.designator).join(", ")]] : []),
+        ...(orderData.disruptionCare ? [[dict.careTitle, dict.careYes]] : []),
+      ];
+      document.getElementById("orderFacts").replaceChildren(
+        ...facts.map(([label, value]) => {
+          const row = makeElement("div");
+          const text = makeElement("dd");
+          text.append(makeElement("bdi", "", value));
+          row.append(makeElement("dt", "", label), text);
+          return row;
+        })
+      );
+      document.getElementById("whatsappStatus").textContent = orderData.whatsappDelivered
+        ? dict.whatsappSent
+        : dict.whatsappNotSent;
+      renderRoute(orderData);
 
       document.getElementById("confirmedView").classList.remove("hidden");
     }
@@ -936,21 +670,21 @@
     function startCountdown(expiresAtIso) {
       if (countdownInterval) clearInterval(countdownInterval);
       const expiresMs = Date.parse(expiresAtIso);
-      const pill = document.getElementById("countdownPill");
+      const countdown = document.getElementById("countdown");
 
       function tick() {
         const remainingSec = Math.floor((expiresMs - Date.now()) / 1000);
         if (remainingSec <= 0) {
           isExpired = true;
-          pill.textContent = "00:00";
+          countdown.textContent = "00:00";
           clearInterval(countdownInterval);
           const dict = I18N[currentLang];
-          showError(dict.expiredTitle, dict.expiredMsg, "⏰");
+          showError(dict.expiredTitle, dict.expiredMsg);
           return;
         }
         const m = String(Math.floor(remainingSec / 60)).padStart(2, "0");
         const s = String(remainingSec % 60).padStart(2, "0");
-        pill.textContent = `${m}:${s}`;
+        countdown.textContent = `${m}:${s}`;
       }
 
       tick();
@@ -963,6 +697,7 @@
       const tc = flight.trueCost;
 
       const back = flight.returnFlight;
+      renderRoute(flight);
       renderLeg(flight, flight.airlineName, "");
       if (back) renderLeg(back, flight.airlineName, "return");
       document.getElementById("returnCard").classList.toggle("hidden", !back);
@@ -982,29 +717,188 @@
         passport ? dict.passportLabel : dict.emailLabel;
       document.getElementById("passengerDoc").textContent = passport || data.passenger?.email || "-";
 
-      const refundBadge = document.getElementById("refundBadge");
-      refundBadge.textContent = flight.fareRules.refundable ? dict.refundable : dict.nonRefundable;
-      refundBadge.className = flight.fareRules.refundable ? "pill pill-emerald" : "pill pill-amber";
-
       document.getElementById("refundRuleText").textContent = formatRefundRule(flight.fareRules);
       document.getElementById("changeRuleText").textContent = formatChangeRule(flight.fareRules);
 
       document.getElementById("baseFareValue").textContent = formatMoney(tc.baseFare, tc.currency);
+      document.getElementById("bagFeeRow").classList.toggle("hidden", !(tc.mandatoryBagFee > 0));
       document.getElementById("bagFeeValue").textContent = formatMoney(tc.mandatoryBagFee, tc.currency);
       document.getElementById("conciergeFeeValue").textContent = formatMoney(tc.conciergeFee, tc.currency);
-      document.getElementById("totalCostValue").textContent = formatMoney(tc.totalTrueCost, tc.currency);
+      renderCare();
+      renderTotal();
+      renderSeats();
 
       updateConfirmButtonState();
     }
 
+    function getSeatTotal() {
+      return [...pickedSeats.values()].reduce((sum, seat) => sum + seat.price, 0);
+    }
+
+    function getTotal() {
+      const { totalTrueCost } = sessionPayload.flightSummary.trueCost;
+      const care = wantsCare ? sessionPayload.carePrice : 0;
+      return Math.round((totalTrueCost + getSeatTotal() + care) * 100) / 100;
+    }
+
+    function renderTotal() {
+      const { currency } = sessionPayload.flightSummary.trueCost;
+      document.getElementById("seatFeeRow").classList.toggle("hidden", pickedSeats.size === 0);
+      document.getElementById("seatFeeValue").textContent = formatMoney(getSeatTotal(), currency);
+      document.getElementById("careFeeRow").classList.toggle("hidden", !wantsCare);
+      document.getElementById("careFeeValue").textContent = formatMoney(sessionPayload.carePrice, currency);
+      document.getElementById("totalCostValue").textContent = formatMoney(getTotal(), currency);
+    }
+
+    function renderCare() {
+      const dict = I18N[currentLang];
+      const included = sessionPayload.flightSummary.disruptionCare === "included";
+      const price = formatMoney(sessionPayload.carePrice, sessionPayload.flightSummary.trueCost.currency);
+      document.getElementById("careTitle").textContent = included ? dict.careTitle : dict.careOptional;
+      document.getElementById("careText").textContent = included ? dict.careIncluded : dict.careOffer;
+      document.getElementById("careLabel").textContent = dict.careAdd(price);
+      document.getElementById("careChoice").classList.toggle("hidden", included);
+      document.getElementById("careCheckbox").checked = wantsCare;
+    }
+
+    function pickSeat(segmentId, seat) {
+      if (isPaying) return;
+      const before = getTotal();
+      if (!seat || pickedSeats.get(segmentId)?.serviceId === seat.serviceId) pickedSeats.delete(segmentId);
+      else pickedSeats.set(segmentId, seat);
+      // The traveler accepted the old total, so they must accept the new one
+      if (getTotal() !== before) document.getElementById("rulesCheckbox").checked = false;
+      renderSeats();
+      renderTotal();
+      updateConfirmButtonState();
+    }
+
+    function makeElement(tag, className, text) {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    }
+
+    function formatSeatPrice(seat) {
+      return seat.price > 0 ? formatMoney(seat.price, seatData.currency) : I18N[currentLang].seatNoCharge;
+    }
+
+    function renderSeatRow(row, segmentId) {
+      const rowEl = makeElement("div", row.exit ? "seat-row exit" : "seat-row");
+      for (const section of row.sections) {
+        const sectionEl = makeElement("div", "seat-section");
+        for (const cell of section) {
+          if (cell.type !== "seat") {
+            sectionEl.append(makeElement("span", "seat-space"));
+            continue;
+          }
+          const button = makeElement("button", "seat", cell.designator);
+          button.type = "button";
+          button.disabled = !cell.serviceId;
+          if (cell.serviceId) {
+            const label = I18N[currentLang].seatLabel(cell.designator, formatSeatPrice(cell));
+            button.title = label;
+            button.setAttribute("aria-label", label);
+            button.setAttribute(
+              "aria-pressed",
+              String(pickedSeats.get(segmentId)?.serviceId === cell.serviceId)
+            );
+            button.addEventListener("click", () => {
+              pickSeat(segmentId, cell);
+              document.querySelector(`#seatMap [data-seat="${CSS.escape(cell.serviceId)}"]`)?.focus();
+            });
+            button.dataset.seat = cell.serviceId;
+          }
+          sectionEl.append(button);
+        }
+        rowEl.append(sectionEl);
+      }
+      return rowEl;
+    }
+
+    function renderSeats() {
+      const dict = I18N[currentLang];
+      const flights = seatData?.flights ?? [];
+      document.getElementById("seatPicker").classList.toggle("hidden", flights.length === 0);
+      document.getElementById("seatMessage").textContent = !seatData
+        ? dict.seatsLoading
+        : flights.length === 0
+          ? dict.seatsNone
+          : dict.seatsIntro(formatMoney(seatData.feePerSeat, seatData.currency));
+      if (flights.length === 0) return;
+
+      const routeOf = (flight) => `${flight.originIata} - ${flight.destinationIata}`;
+      const tabs = document.getElementById("seatTabs");
+      tabs.classList.toggle("hidden", flights.length === 1);
+      tabs.replaceChildren(
+        ...flights.map((flight, index) => {
+          const tab = makeElement("button", "seat-tab", routeOf(flight));
+          tab.type = "button";
+          tab.dir = "ltr";
+          tab.setAttribute("aria-pressed", String(index === seatFlightIndex));
+          tab.addEventListener("click", () => {
+            seatFlightIndex = index;
+            renderSeats();
+            document.getElementById("seatMap").scrollTop = 0;
+          });
+          return tab;
+        })
+      );
+
+      const map = document.getElementById("seatMap");
+      const { scrollTop, scrollLeft } = map;
+      const current = flights[seatFlightIndex];
+      map.replaceChildren(...current.rows.map((row) => renderSeatRow(row, current.segmentId)));
+      map.scrollTop = scrollTop;
+      map.scrollLeft = scrollLeft;
+
+      document.getElementById("seatPickedList").replaceChildren(
+        ...flights
+          .filter((flight) => pickedSeats.has(flight.segmentId))
+          .map((flight) => {
+            const seat = pickedSeats.get(flight.segmentId);
+            const box = makeElement("div", "seat-picked");
+            const route = flights.length > 1 ? ` (${routeOf(flight)})` : "";
+            box.append(dict.seatLabel(seat.designator, formatSeatPrice(seat)) + route + " ");
+            const remove = makeElement("button", "", dict.seatRemove);
+            remove.type = "button";
+            remove.addEventListener("click", () => pickSeat(flight.segmentId, null));
+            box.append(remove);
+            // The airline's own conditions for this seat, only available in English
+            for (const note of seat.notes ?? []) {
+              const line = makeElement("div", "seat-notes", note);
+              line.dir = "auto";
+              box.append(line);
+            }
+            return box;
+          })
+      );
+    }
+
+    async function loadSeats() {
+      seatData = null;
+      seatFlightIndex = 0;
+      pickedSeats.clear();
+      renderSeats();
+      renderTotal();
+      try {
+        const res = await fetch(`/api/checkout/${encodeURIComponent(token)}/seats`);
+        seatData = res.ok ? await res.json() : { flights: [] };
+      } catch (err) {
+        seatData = { flights: [] };
+      }
+      renderSeats();
+    }
+
     function updateConfirmButtonState() {
       const checked = document.getElementById("rulesCheckbox").checked;
-      document.getElementById("confirmBtn").disabled = !checked || isExpired;
+      document.getElementById("confirmBtn").disabled = !checked || isExpired || isPaying;
     }
 
     async function loadCheckout() {
       if (!token) {
-        showError(I18N[currentLang].badLinkTitle, I18N[currentLang].badLinkMsg, "⚠️");
+        showError(I18N[currentLang].badLinkTitle, I18N[currentLang].badLinkMsg);
         return;
       }
 
@@ -1017,13 +911,13 @@
           applyTranslations();
           const dict = I18N[currentLang];
           if (data.expired) {
-            showError(data.reason ? dict.notBookedTitle : dict.expiredTitle, data.error, "⏰");
+            showError(data.reason ? dict.notBookedTitle : dict.expiredTitle, data.error);
           } else if (res.status === 409) {
-            showError(dict.processingTitle, data.error, "⏳");
+            showError(dict.processingTitle, data.error);
           } else if (res.status === 404) {
-            showError(dict.badLinkTitle, dict.badLinkMsg, "⚠️");
+            showError(dict.badLinkTitle, dict.badLinkMsg);
           } else {
-            showError(dict.loadErrorTitle, dict.loadErrorMsg, "⚠️");
+            showError(dict.loadErrorTitle, dict.loadErrorMsg);
           }
           return;
         }
@@ -1040,6 +934,8 @@
             originIata: data.flightSummary?.originIata,
             destinationIata: data.flightSummary?.destinationIata,
             returnFlight: data.flightSummary?.returnFlight,
+            seats: data.flightSummary?.seats,
+            disruptionCare: data.flightSummary?.disruptionCare,
             whatsappDelivered: true,
           });
           return;
@@ -1048,14 +944,25 @@
         document.getElementById("loadingState").classList.add("hidden");
         document.getElementById("checkoutView").classList.remove("hidden");
         startCountdown(data.expiresAt);
+        loadSeats();
       } catch (err) {
-        showError(I18N[currentLang].loadErrorTitle, I18N[currentLang].loadErrorMsg, "⚠️");
+        showError(I18N[currentLang].loadErrorTitle, I18N[currentLang].loadErrorMsg);
       }
     }
 
     document.getElementById("langToggle").addEventListener("click", () => {
       currentLang = currentLang === "en" ? "ar" : "en";
       applyTranslations();
+    });
+
+    document.getElementById("careCheckbox").addEventListener("change", (event) => {
+      if (!isPaying) {
+        wantsCare = event.target.checked;
+        document.getElementById("rulesCheckbox").checked = false; // The total changed
+      }
+      renderCare();
+      renderTotal();
+      updateConfirmButtonState();
     });
 
     document.getElementById("rulesCheckbox").addEventListener("change", updateConfirmButtonState);
@@ -1067,8 +974,10 @@
       const dict = I18N[currentLang];
 
       inlineError.style.display = "none";
+      isPaying = true;
       btn.disabled = true;
-      btnText.innerHTML = `<span class="spinner"></span> ${dict.confirmingBtn}`;
+      btnText.textContent = dict.confirmingBtn;
+      document.getElementById("confirmSpinner").classList.remove("hidden");
 
       try {
         const res = await fetch("/api/confirm-booking", {
@@ -1078,16 +987,21 @@
             token,
             acceptFareRules: true,
             simulated3dsApproved: true,
+            ...(pickedSeats.size > 0
+              ? { seatServiceIds: [...pickedSeats.values()].map((seat) => seat.serviceId) }
+              : {}),
+            ...(wantsCare ? { disruptionCare: true } : {}),
+            ...(pickedSeats.size > 0 || wantsCare ? { expectedTotal: getTotal() } : {}),
           }),
         });
         const result = await res.json();
+        isPaying = false;
 
         if (!res.ok) {
           if (res.status === 410) {
             showError(
               result.reason ? dict.notBookedTitle : dict.expiredTitle,
-              result.error || dict.expiredMsg,
-              "⏰"
+              result.error || dict.expiredMsg
             );
             return;
           }
@@ -1097,7 +1011,17 @@
           }
           inlineError.textContent = result.error || dict.payErrorMsg;
           inlineError.style.display = "block";
+          inlineError.scrollIntoView({ block: "center" });
+          if (result.reason === "seat_unavailable") {
+            document.getElementById("rulesCheckbox").checked = false;
+            loadSeats();
+          }
+          if (result.reason === "total_changed") {
+            document.getElementById("rulesCheckbox").checked = false;
+            loadCheckout();
+          }
           btnText.textContent = dict.confirmBtn;
+          document.getElementById("confirmSpinner").classList.add("hidden");
           updateConfirmButtonState();
           return;
         }
@@ -1110,12 +1034,15 @@
           destinationIata: result.order.flight.destinationIata,
           returnFlight: result.order.flight.returnFlight,
           whatsappDelivered: result.whatsappDelivered,
-          upsellMessage: result.upsellMessage,
+          seats: result.order.flight.seats,
+          disruptionCare: result.order.flight.disruptionCare,
         });
       } catch (err) {
+        isPaying = false;
         inlineError.textContent = dict.payErrorMsg;
         inlineError.style.display = "block";
         btnText.textContent = dict.confirmBtn;
+        document.getElementById("confirmSpinner").classList.add("hidden");
         updateConfirmButtonState();
       }
     });

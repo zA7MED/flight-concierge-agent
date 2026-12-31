@@ -84,7 +84,7 @@ async function main() {
     selected, criteria, makeSource(makeOffer("off_old", "230.00")), NOW_MS
   );
   assert.ok(repriced.status === "price_changed");
-  assert.deepEqual([repriced.previousTotal, repriced.flight.trueCost.totalTrueCost], [205, 235]);
+  assert.deepEqual([repriced.previousTotal, repriced.flight.trueCost.totalTrueCost], [206, 237]);
 
   // Expired: same flight at the same price is swapped in, never a cheaper different flight
   const replacement = [

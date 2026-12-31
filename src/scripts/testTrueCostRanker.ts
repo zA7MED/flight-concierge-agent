@@ -1,6 +1,7 @@
 // src/scripts/testTrueCostRanker.ts
 import assert from "node:assert/strict";
 import {
+  getServiceFee,
   parseIsoDurationToMinutes,
   rankOffersByTrueCost,
   rankOffersWithLiveBagFees,
@@ -18,6 +19,7 @@ function makeMockOffer(overrides: {
   partial?: boolean;
   includedBags?: number;
   extraBagServiceAmount?: string;
+  cabin?: { class: string; seat?: string; wifi?: string };
   refundable?: boolean;
   changeable?: boolean;
   changePenaltyAmount?: string | null;
@@ -79,6 +81,13 @@ function makeMockOffer(overrides: {
                 includedBags > 0
                   ? [{ type: "checked", quantity: includedBags }]
                   : [],
+              cabin_class: overrides.cabin?.class ?? "economy",
+              cabin: {
+                amenities: {
+                  seat: { type: overrides.cabin?.seat ?? null },
+                  wifi: { available: Boolean(overrides.cabin?.wifi), cost: overrides.cabin?.wifi ?? "n/a" },
+                },
+              },
             },
           ],
         })),
@@ -241,17 +250,18 @@ async function runUnitTests() {
   assert.equal(ranked.length, 2, "Should return Top 2 offers");
   assert.equal(ranked[0].offerId, "off_direct_bag");
   assert.equal(ranked[0].rank, 1);
-  assert.equal(ranked[0].trueCost.totalTrueCost, 225);
-  assert.equal(ranked[0].trueCost.conciergeFee, 5);
+  assert.equal(ranked[0].trueCost.totalTrueCost, 227);
+  assert.equal(ranked[0].trueCost.conciergeFee, 7);
   assert.equal(ranked[0].fareRules.refundable, true);
   assert.equal(ranked[0].fareRules.changeable, true);
 
   assert.equal(ranked[1].offerId, "off_service_bag");
   assert.equal(ranked[1].rank, 2);
   assert.equal(ranked[1].trueCost.mandatoryBagFee, 25);
-  assert.equal(ranked[1].trueCost.totalTrueCost, 240);
+  assert.equal(ranked[1].trueCost.totalTrueCost, 247);
 
-  // 3. Business class gets $0 concierge fee, and nonStopOnly excludes connecting flights
+  // 3. nonStopOnly excludes connecting flights. An economy seat pays the economy fee, even
+  // when it was found by a business class search
   const businessNonStop = rankOffersByTrueCost(
     [hiddenFeeConnecting, directBagIncluded],
     {
@@ -264,10 +274,10 @@ async function runUnitTests() {
 
   assert.equal(businessNonStop.length, 1);
   assert.equal(businessNonStop[0].offerId, "off_direct_bag");
-  assert.equal(businessNonStop[0].trueCost.conciergeFee, 0);
-  assert.equal(businessNonStop[0].trueCost.totalTrueCost, 220);
+  assert.equal(businessNonStop[0].trueCost.conciergeFee, 7);
+  assert.equal(businessNonStop[0].trueCost.totalTrueCost, 227);
 
-  // 4. Bag fees cover both directions of a round trip
+  // 4. Bag fees cover both directions of a round trip, and our fee grows with each bag bought
   const out = ["seg_out"];
   const back = ["seg_back"];
   const both = [...out, ...back];
@@ -280,16 +290,17 @@ async function runUnitTests() {
       { ...criteria, checkedBags },
       NOW_MS
     );
-    return [flight.trueCost.mandatoryBagFee, flight.trueCost.bagFeeEstimated];
+    const { mandatoryBagFee, bagFeeEstimated, conciergeFee } = flight.trueCost;
+    return [mandatoryBagFee, bagFeeEstimated, conciergeFee];
   };
 
-  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1]]), [50, false]);
-  assert.deepEqual(bagFee([["45", both, 1]]), [45, false], "whole-trip bag bought once");
-  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1], ["45", both, 1]]), [45, false]);
-  assert.deepEqual(bagFee([["20", back, 1]]), [55, true], "outbound bag has no price");
-  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1]], 2), [120, true], "max quantity");
-  assert.deepEqual(bagFee(undefined), [70, true]);
-  assert.deepEqual(bagFee([], 0), [0, false]);
+  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1]]), [50, false, 18]);
+  assert.deepEqual(bagFee([["45", both, 1]]), [45, false, 13], "whole-trip bag bought once");
+  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1], ["45", both, 1]]), [45, false, 13]);
+  assert.deepEqual(bagFee([["20", back, 1]]), [55, true, 18], "outbound bag has no price");
+  assert.deepEqual(bagFee([["20", out, 1], ["30", back, 1]], 2), [120, true, 28], "max quantity");
+  assert.deepEqual(bagFee(undefined), [70, true, 18]);
+  assert.deepEqual(bagFee([], 0), [0, false, 8]);
 
   // 5. Round trips expose the return flight and keep outbound figures separate
   const [roundTrip] = rankOffersByTrueCost(
@@ -337,7 +348,7 @@ async function runUnitTests() {
   );
   assert.deepEqual(
     live.map((f) => [f.offerId, f.trueCost.totalTrueCost, f.trueCost.bagFeeEstimated]),
-    [["off_b", 435, false], ["off_a", 495, false]]
+    [["off_b", 444, false], ["off_a", 503, false]]
   );
   const [unavailable] = await rankOffersWithLiveBagFees(
     [makeRoundTrip("off_c", "900.00")],
@@ -370,7 +381,7 @@ async function runUnitTests() {
   );
   assert.deepEqual(
     mixed.map((f) => [f.offerId, f.trueCost.mandatoryBagFee, f.trueCost.conciergeFee, f.trueCost.totalTrueCost]),
-    [["off_aed", 128.54, 18.36, 946.9], ["off_usd", 35, 5, 340]]
+    [["off_aed", 128.54, 44.07, 972.61], ["off_usd", 35, 12, 347]]
   );
 
   // 8. Flights outside the requested time of day are flagged; no request means no flag
@@ -380,6 +391,58 @@ async function runUnitTests() {
     [["off_direct_bag", false], ["off_hidden_fee", true]]
   );
   assert.equal(mixed[0].outsidePreferredTime, undefined);
+
+  // 9. The service fee follows the ticket price
+  assert.deepEqual(
+    [80, 100, 150, 200, 200.01, 300, 400, 500, 500.01, 1000, 2000, 2000.01, 3000].map((price) =>
+      getServiceFee(price, "USD", 0, false)
+    ),
+    [5, 5, 6, 6, 7, 7, 8, 9, 18, 18, 30, 40, 60]
+  );
+  for (let price = 1; price <= 20_000; price++) {
+    for (const premium of [false, true]) for (const [paidBags, bagPrice] of [[0, 0], [1, 50], [2, 100]]) {
+      const fee = getServiceFee(price, "USD", paidBags, premium);
+      const duffelCost = 3 + (price + bagPrice) * 0.01 + paidBags * 2;
+      const cardFee = 0.3 + fee * 0.03;
+      assert.ok(fee >= duffelCost + cardFee, `$${price} with ${paidBags} bags: the fee covers our costs`);
+    }
+  }
+
+  // 10. Business and first class pay 3%, from $25 to $199, and 2% above $10,000
+  assert.deepEqual(
+    [300, 833, 900, 2500, 6633, 7000, 10_000, 10_001, 16_000].map((price) =>
+      getServiceFee(price, "USD", 0, true)
+    ),
+    [25, 25, 27, 75, 198.99, 199, 199, 200.02, 320]
+  );
+  assert.equal(getServiceFee(2500, "USD", 1, true), 80, "a paid bag still adds $5");
+  const makeCabin = (id: string, cabin: { class: string; seat?: string; wifi?: string }) =>
+    makeMockOffer({ id, totalAmount: "2500.00", includedBags: 2, segments: direct, cabin });
+  const [business] = rankOffersByTrueCost(
+    [makeCabin("off_j", { class: "business", seat: "full_flat_pod", wifi: "paid" })],
+    { ...criteria, cabinClass: "business" },
+    NOW_MS
+  );
+  assert.equal(business.trueCost.conciergeFee, 75);
+  assert.deepEqual(business.comfort, { seat: "lie_flat", wifi: "paid" });
+  // Nothing is claimed when the airline says nothing, and economy shows no comfort line
+  const [unknownSeat] = rankOffersByTrueCost([makeCabin("off_k", { class: "first" })], criteria, NOW_MS);
+  assert.equal(unknownSeat.trueCost.conciergeFee, 75);
+  assert.equal(unknownSeat.comfort, undefined);
+  const [economy] = rankOffersByTrueCost(
+    [makeCabin("off_y", { class: "economy", seat: "standard", wifi: "free" })],
+    criteria,
+    NOW_MS
+  );
+  assert.equal(economy.trueCost.conciergeFee, 50);
+  assert.equal(economy.comfort, undefined);
+  // One economy flight in the trip means the economy fee
+  const mixedCabin = makeRoundTrip("off_mix", "2500.00", []);
+  mixedCabin.slices[0].segments[0].passengers[0].cabin_class = "business";
+  assert.equal(
+    rankOffersByTrueCost([mixedCabin], { ...criteria, checkedBags: 0 }, NOW_MS)[0].trueCost.conciergeFee,
+    50
+  );
 
   console.log("All TrueCostRanker deterministic unit tests passed.");
 }

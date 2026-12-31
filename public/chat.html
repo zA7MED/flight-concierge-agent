@@ -19,6 +19,8 @@
       --tint: #f3eaf9;
       --danger: #b91c1c;
       --danger-bg: #fef2f2;
+      --round: 24px; /* Buttons, fields and messages. The same on every page */
+      --round-panel: 28px;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -51,12 +53,14 @@
       background: rgba(255, 255, 255, 0.14);
       color: #ffffff;
       border: 1px solid rgba(255, 255, 255, 0.28);
-      border-radius: 999px;
-      min-height: 36px;
+      border-radius: var(--round);
+      min-height: 44px;
       padding: 0 14px;
       font-size: 13px;
       font-weight: 600;
     }
+    /* Arabic letters hang below the line, so the word is lifted to look centred */
+    #langToggle[lang="ar"] { padding-bottom: 7px; }
     .header-btn:hover { background: rgba(255, 255, 255, 0.24); }
 
     main { flex: 1; overflow-y: auto; padding: 16px; }
@@ -64,8 +68,8 @@
 
     .bubble {
       max-width: 86%;
-      padding: 10px 14px;
-      border-radius: 16px;
+      padding: 10px 18px;
+      border-radius: var(--round);
       font-size: 15px;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
@@ -78,15 +82,15 @@
       display: block;
       margin: 6px 0;
       padding: 12px 16px;
-      border-radius: 12px;
-      background: var(--brand-gradient);
+      border-radius: var(--round);
+      background: var(--primary);
       color: #ffffff;
       font-weight: 700;
       text-align: center;
       text-decoration: none;
       white-space: normal;
     }
-    .bubble a.pay:hover { filter: brightness(1.12); }
+    .bubble a.pay:hover { background: #52009e; }
 
     .welcome { padding: 12px 0 20px; }
     .welcome h2 { font-size: 22px; line-height: 1.3; margin-bottom: 6px; }
@@ -96,8 +100,8 @@
       background: var(--surface);
       color: var(--primary);
       border: 1px solid #d9c8e8;
-      border-radius: 16px;
-      padding: 10px 14px;
+      border-radius: var(--round);
+      padding: 10px 18px;
       font-size: 14px;
       font-weight: 600;
       text-align: start;
@@ -116,8 +120,8 @@
     .error {
       background: var(--danger-bg);
       color: var(--danger);
-      border-radius: 12px;
-      padding: 10px 14px;
+      border-radius: var(--round);
+      padding: 10px 18px;
       font-size: 14px;
       margin-bottom: 10px;
     }
@@ -127,18 +131,18 @@
       justify-content: space-between;
       gap: 12px;
       background: var(--tint);
-      border-radius: 12px;
-      padding: 8px 8px 8px 14px;
+      border-radius: var(--round);
+      padding: 8px 8px 8px 18px;
       margin-bottom: 10px;
       font-size: 14px;
     }
-    [dir="rtl"] .demo { padding: 8px 14px 8px 8px; }
+    [dir="rtl"] .demo { padding: 8px 18px 8px 8px; }
     .demo button {
       flex: none;
       background: var(--surface);
       color: var(--primary);
       border: 1px solid #d9c8e8;
-      border-radius: 10px;
+      border-radius: var(--round);
       min-height: 40px;
       padding: 0 14px;
       font-size: 14px;
@@ -154,8 +158,8 @@
       color: var(--text);
       background: var(--bg);
       border: 1px solid #d9c8e8;
-      border-radius: 14px;
-      padding: 10px 14px;
+      border-radius: var(--round);
+      padding: 10px 18px;
       min-height: 46px;
       max-height: 130px;
     }
@@ -167,16 +171,19 @@
       width: 46px;
       height: 46px;
       border: none;
-      border-radius: 14px;
-      background: var(--brand-gradient);
+      border-radius: var(--round);
+      background: var(--primary);
       color: #ffffff;
     }
-    [dir="rtl"] .send svg { transform: scaleX(-1); }
-    .send:hover:not(:disabled) { filter: brightness(1.12); }
+    /* The send button stays on the right in Arabic too. The text still follows its own direction. */
+    [dir="rtl"] #form { direction: ltr; }
+    [dir="rtl"] textarea:placeholder-shown { direction: rtl; }
+    .send:hover:not(:disabled) { background: #52009e; }
     .send:disabled, .demo button:disabled, .example:disabled { opacity: 0.5; }
-    .note { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
+    .note { margin-top: 8px; font-size: 13px; color: var(--text-muted); }
     .note a, .link-btn { color: var(--primary); text-decoration: underline; }
-    .link-btn { background: none; border: none; font-size: 12px; padding: 4px 0; }
+    .note a { margin-inline-end: 10px; }
+    .link-btn { background: none; border: none; font-size: 13px; padding: 4px 0; }
   </style>
 </head>
 <body>
@@ -216,7 +223,7 @@
         <button id="delayBtn" type="button" data-i18n="demoButton"></button>
       </div>
       <form id="form">
-        <textarea id="input" rows="1" maxlength="500" dir="auto" enterkeyhint="send"></textarea>
+        <textarea id="input" rows="1" maxlength="500" dir="auto"></textarea>
         <button id="send" class="send" type="submit">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M3.4 20.4 21.6 12 3.4 3.6 3.4 10.1 15 12 3.4 13.9z" />
@@ -224,8 +231,9 @@
         </button>
       </form>
       <p class="note">
+        <span id="newLineHint" data-i18n="newLineHint"></span>
         <span data-i18n="note"></span>
-        <a href="/privacy" target="_blank" rel="noopener" data-i18n="privacy"></a> ·
+        <a href="/privacy" target="_blank" rel="noopener" data-i18n="privacy"></a>
         <button id="deleteBtn" class="link-btn" type="button" data-i18n="deleteData"></button>
       </p>
     </div>
@@ -241,6 +249,7 @@
         welcomeText: "Write your route, date and bags in English or Arabic. Or try one of these:",
         placeholder: "Write a message",
         send: "Send",
+        newLineHint: "Shift + Enter adds a new line.",
         note: "Test version with 5 airlines: no real tickets or payments. Please use made-up traveler details.",
         privacy: "Privacy",
         deleteData: "Delete my data",
@@ -268,6 +277,7 @@
         welcomeText: "اكتب المسار والتاريخ والشنط بالعربية أو الإنجليزية، أو جرّب أحد هذه الأمثلة:",
         placeholder: "اكتب رسالة",
         send: "إرسال",
+        newLineHint: "لإضافة سطر جديد اضغط Shift + Enter.",
         note: "نسخة تجريبية مع 5 شركات طيران: لا تذاكر حقيقية ولا مدفوعات حقيقية. استخدم بيانات مسافر غير حقيقية.",
         privacy: "الخصوصية",
         deleteData: "حذف بياناتي",
@@ -298,6 +308,7 @@
     ];
 
     const POLL_MS = 5000;
+    const TOUCH_KEYBOARD = matchMedia("(hover: none) and (pointer: coarse)").matches;
     const POLL_FOR_MS = 15 * 60_000; // Stop asking for news when nobody has used the chat
 
     const $ = (id) => document.getElementById(id);
@@ -484,7 +495,13 @@
     $("input").addEventListener("input", resizeInput);
     $("input").addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      if (TOUCH_KEYBOARD) return; // Phones have no Shift + Enter, so Enter adds a line there
       event.preventDefault();
+      if (event.ctrlKey || event.altKey || event.metaKey) {
+        event.target.setRangeText("\n", event.target.selectionStart, event.target.selectionEnd, "end");
+        resizeInput();
+        return;
+      }
       submit();
     });
     $("delayBtn").addEventListener("click", async () => {
@@ -501,6 +518,7 @@
       applyLanguage();
     });
 
+    $("newLineHint").classList.toggle("hidden", TOUCH_KEYBOARD);
     for (const text of EXAMPLES) {
       const button = document.createElement("button");
       button.type = "button";

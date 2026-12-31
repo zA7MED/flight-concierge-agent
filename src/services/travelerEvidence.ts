@@ -56,6 +56,13 @@ const GROUP_WORDS = new RegExp(
     `(^|[^ء-ي])(مع |ول?|ل)${PEOPLE_AR}(?![ء-ي])`,
   ].join("|")
 );
+const SEAT_WORDS = new RegExp(
+  [
+    "\\b(window|aisle|middle|exit row|front|extra legroom) seats?\\b|\\b(near|by|next to) the (window|aisle)\\b|\\blegroom\\b",
+    "\\b(choose|pick|select|change|reserve) (a |an |my |the |our )?seats?\\b|\\bseat (selection|map|number)\\b|\\b(what|which) seat\\b",
+    "(اختار|اختيار|احدد|تحديد|احجز) ?(ال)?(مقعد|كرسي|مكان)|(مقعد|كرسي) .{0,8}(شباك|نافذه|ممر|طيقه)|(جنب|عند|علي) (ال)?(شباك|نافذه|ممر|طيقه)",
+  ].join("|")
+);
 const RECENT_MESSAGES = 4;
 
 /**
@@ -66,6 +73,13 @@ export function asksForGroup(userMessagesNewestFirst: string[]): boolean {
   return userMessagesNewestFirst
     .slice(0, RECENT_MESSAGES)
     .some((message) => GROUP_WORDS.test(normalize(message)));
+}
+
+/** True if the traveler asked about choosing a seat in their last few messages. */
+export function asksForSeat(userMessagesNewestFirst: string[], recent = RECENT_MESSAGES): boolean {
+  return userMessagesNewestFirst
+    .slice(0, recent)
+    .some((message) => SEAT_WORDS.test(normalize(message)));
 }
 
 // Words that ask to come back, or a stay or date range that implies it

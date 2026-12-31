@@ -15,8 +15,8 @@ To pass Round 1 filtering, our submission must prove **true agentic autonomy and
 | Day | Primary Objective | Key Milestones | End-of-Day Qualification Gate | 
 | ----- | ----- | ----- | ----- | 
 | **Day 1: Foundation & Setup** | Lock contracts, spin up \$0 accounts, and test raw flight search | • Initialize GitHub repo and lock `src/types.ts`  • Set up Google AI Studio (`gemini-3.8-flash`), Duffel Sandbox, Supabase, and the WhatsApp Cloud API test number  • Seed 2 mock traveler profiles in Supabase (`Ahmed` & `Sara`) | All API keys active; Duffel Sandbox returns real flight offers. | 
-| **Day 2: Search, True-Cost & UI** | Build deterministic price ranking and the safety-gate confirmation page | • Build `trueCostRanker.ts` (base fare + checked bag + layover penalty + flat economy concierge fee)  • Wire Agent 1 for English & Gulf Arabic slot-filling  • Build `public/checkout.html` (1-page "Confirm & Pay") and `public/simulator.html` (1-button delay trigger) | Texting a route on WhatsApp returns the Top 2 True-Cost flights. | 
-| **Day 3: Real PNR Issuance** | Connect explicit user approval to live Duffel Sandbox ticketing | • Connect `POST /api/confirm-booking` to Duffel `POST /air/orders`  • Store confirmed PNR in Supabase and send WhatsApp e-ticket + Phase 2 hotel/eSIM upsell teaser  • Finish clickable Figma Phase 2 iOS prototype (inline cards, seat map, passport OCR, iOS Live Activity) | Full WhatsApp chat $\rightarrow$ checkout link $\rightarrow$ real Duffel Sandbox PNR issued. | 
+| **Day 2: Search, True-Cost & UI** | Build deterministic price ranking and the safety-gate confirmation page | • Build `trueCostRanker.ts` (base fare + checked bag + layover penalty + service fee by ticket price and bags)  • Wire Agent 1 for English & Gulf Arabic slot-filling  • Build `public/checkout.html` (1-page "Confirm & Pay") and `public/simulator.html` (1-button delay trigger) | Texting a route on WhatsApp returns the Top 2 True-Cost flights. | 
+| **Day 3: Real PNR Issuance** | Connect explicit user approval to live Duffel Sandbox ticketing | • Connect `POST /api/confirm-booking` to Duffel `POST /air/orders`  • Store confirmed PNR in Supabase and send WhatsApp e-ticket  • Finish clickable Figma Phase 2 iOS prototype (inline cards, seat map, passport OCR, iOS Live Activity) | Full WhatsApp chat $\rightarrow$ checkout link $\rightarrow$ real Duffel Sandbox PNR issued. | 
 | **Day 4: Autonomy & Dialect Tuning** | Activate proactive disruption recovery and Gulf Arabic fluency | • Tune Agent 1 for Gulf Arabic (`خليجي`) & mixed Arabic/English prompts  • Wire `/webhook/disruption` $\rightarrow$ Agent 3 $\rightarrow$ proactive WhatsApp alert + rebooking in the chat | Clicking "Simulate Delay" wakes Agent 3 without user input and sends a luggage-matched backup flight on WhatsApp. | 
 | **Day 5: Hardening & Evals** | Stress-test edge cases and measure objective pass rates | • Build and run `evals/test_cases.json` (20 scenarios across EN, Gulf AR, True-Cost math, safety gate, and disruption recovery)  • Add auto-refresh for expired Duffel offers and log P50/P95 search latency (`< 1.5s` ack, `< 10s P95` results) | $\ge 90\%$ pass rate across all 20 test cases; zero unauthorized bookings. | 
 | **Day 6: Code Freeze & Video** | Lock codebase, finalize pitch deck, and record demo video | • Freeze backend code; verify the Vercel site is up  • Update BRD/deck unit economics & add the 20-case Evaluation Scorecard slide  • Record & edit a tight **2.5–3 minute demo video** (live WhatsApp booking + Gulf AR + live disruption alert + Figma iOS vision) | Demo video and pitch deck exported and reviewed by all 3 members. | 
@@ -32,7 +32,7 @@ To pass Round 1 filtering, our submission must prove **true agentic autonomy and
 
 * **No Voice Notes:** Text-only (English + Gulf Arabic) for Round 1.
 
-* **No Live Hotel / eSIM APIs:** Show a single post-PNR upsell message illustrating the Phase 2 cross-sell flow.
+* **No Hotels or eSIMs:** Najm does not offer or mention them. eSIMs may come later (section 6).
 
 * **No Login or Passport Upload Forms:** New travelers give their details in chat, and 2 traveler profiles are pre-seeded in Supabase for the demo.
 
@@ -102,6 +102,8 @@ flight-concierge-agent/
     │   └── bookingTools.ts       # [M2] Offer details, checkout link, traveler details, bookings & cancellation
     ├── services/
     │   ├── trueCostRanker.ts          # [M1] Deterministic True-Cost calculator
+    │   ├── seatSelection.ts           # [M1/M2] Seat maps for the payment page and the seat price check
+    │   ├── disruptionCare.ts          # [M2/M3] Disruption care price & service fee on a replacement flight
     │   ├── chatMessages.ts            # [M1] Najm's fixed messages in English, neutral, Gulf & Egyptian Arabic
     │   ├── travelerDetails.ts         # [M1/M2] Checks traveler details & lets travelers correct them
     │   ├── checkoutRecovery.ts        # [M2] Finds out what happened to an interrupted payment
@@ -112,7 +114,7 @@ flight-concierge-agent/
     │   └── conversationOrchestrator.ts # [M2] Multi-turn Agent 1 <-> Agent 2 handoff router
     ├── routes/
     │   ├── whatsappWebhook.ts    # [M2] GET/POST /webhook/whatsapp (Meta Cloud API + Twilio)
-    │   ├── checkoutRoutes.ts     # [M2] GET /checkout/:token, GET /api/checkout/:token & POST /api/confirm-booking
+    │   ├── checkoutRoutes.ts     # [M2] GET /checkout/:token, GET /api/checkout/:token (and /seats) & POST /api/confirm-booking
     │   └── disruptionRoutes.ts   # [M3] POST /webhook/disruption
     └── scripts/
         ├── testBookingSuite.ts   # [M2] 7-part Booking, Safety Wall, Meta/Twilio & HTTP integration suite
@@ -205,7 +207,7 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 
 * **Day 1:** Create Duffel Sandbox token, set up Supabase tables (`profiles`, `sessions`, `checkout_sessions`, `orders`), seed 2 mock traveler profiles, and test 1 raw flight search.
 
-* **Day 2:** Code `trueCostRanker.ts` (base fare + checked bag fee + layover penalty + \$5 flat economy concierge fee) and connect `searchTools.ts` to `searchAgent.ts`.
+* **Day 2:** Code `trueCostRanker.ts` (base fare + checked bag fee + layover penalty + service fee by ticket price and bags) and connect `searchTools.ts` to `searchAgent.ts`.
 
 * **Day 3:** Add automatic offer-refresh logic when a Duffel offer expires before selection.
 
@@ -223,7 +225,7 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 
 * **Day 2 (Done ✅):** Built mobile-first bilingual EN/AR RTL `public/checkout.html` (showing itinerary, live countdown, masked vault traveler details, baggage, localized refund/change rules, all-in True-Cost breakdown, and "Confirm & Pay" button) plus `bookingAgent.ts` and `bookingTools.ts` (`get_offer_details`, `create_checkout_link`) enforcing the Hard Safety Wall.
 
-* **Day 3 (Done ✅):** Built `POST /api/confirm-booking` calling Duffel `POST /air/orders` (`type: "instant"`, balance rail, replay/expiry guards), saving confirmed PNRs to Supabase `orders`, and delivering WhatsApp E-Ticket + Phase 2 Hotel/eSIM cross-sell teaser (verified live end-to-end with real Duffel Sandbox PNR `OVCHER` / order `ord_0000BDosnwraw0xO1BVVd1`).
+* **Day 3 (Done ✅):** Built `POST /api/confirm-booking` calling Duffel `POST /air/orders` (`type: "instant"`, balance rail, replay/expiry guards), saving confirmed PNRs to Supabase `orders`, and delivering WhatsApp E-Ticket (verified live end-to-end with real Duffel Sandbox PNR `OVCHER` / order `ord_0000BDosnwraw0xO1BVVd1`).
 
 * **Day 4 (Done ✅):** Wired multi-turn session persistence (`sessionHistory.ts`, `conversationOrchestrator.ts`, `supabase/agent2_session_history_migration.sql`) and hardened all Supabase tables with default-deny RLS (`supabase/rls_hardening_migration.sql`) so Agent 1 $\rightarrow$ Agent 2 handoffs retain full context securely across restarts.
 
@@ -248,3 +250,12 @@ Every team member owns **1 complete AI agent**, its **connected tools/endpoints*
 * **Day 6:** Edit the final **2.5–3 minute demo video** combining live WhatsApp booking, live disruption recovery, and the Figma Phase 2 iOS walkthrough; finalize the pitch deck.
 
 * **Day 7:** Package all deliverables (video, deck, BRD, GitHub repo) and submit **at least 6 hours early**.
+
+## 6. After Submission
+
+| Order | Feature | What it means |
+| ----- | ----- | ----- |
+| 1 | **Family bookings** | Several travelers, including children, in one booking. Duffel charges its \$3 once for each booking, so a family of four leaves us about \$12 instead of \$0.48 |
+| 2 | **Seats on more airlines** | Check which airlines offer seats through Duffel in live mode |
+| 3 | **eSIMs** | The only extra we plan to sell. Najm offers nothing until this is a public service |
+| 4 | **Free eSIM for business and first class** | Only after step 3, and only for travelers who ask |

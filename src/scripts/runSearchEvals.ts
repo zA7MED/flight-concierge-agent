@@ -3,6 +3,7 @@
 // Usage: npm run eval:search [-- <text in case id>]
 import "dotenv/config";
 import { readFileSync, writeFileSync } from "node:fs";
+import { GeminiLimitError } from "../services/geminiFallback.js";
 import {
   getDubaiToday,
   runSearchAgentTurn,
@@ -11,11 +12,12 @@ import {
 import { getSavedProfileByPhone, upsertSession } from "../config/supabase.js";
 import { detectDialect } from "../services/arabicDialect.js";
 import { toPlainNumbers } from "../services/replyCheck.js";
+import { getServiceFee } from "../services/trueCostRanker.js";
 import type { EvalTestCase, SearchEvalChecks } from "../types.js";
 
 const CASES_PATH = "evals/test_cases.json";
 const RESULTS_PATH = "evals/search_results.json";
-const RATE_LIMIT_WAIT_MS = 35_000;
+const RATE_LIMIT_WAIT_MS = 60_000;
 
 type RunnableCase = EvalTestCase & { phoneNumber: string; checks: SearchEvalChecks };
 
@@ -104,6 +106,7 @@ function findProblems(testCase: RunnableCase, turns: SearchAgentTurnResult[]): s
 
   if (session.lastRankedFlights.length === 0) problems.push("no flights returned");
   const plainReply = toPlainNumbers(reply);
+  const isPremium = ["business", "first"].includes(criteria?.cabinClass ?? "");
   if (/true cost|الحقيقي/i.test(reply)) problems.push("reply says 'true cost'");
   for (const { rank, trueCost, returnFlight, flightNumber } of session.lastRankedFlights) {
     if (reply.includes(flightNumber)) problems.push(`option ${rank}: reply shows the flight number`);
@@ -111,8 +114,12 @@ function findProblems(testCase: RunnableCase, turns: SearchAgentTurnResult[]): s
     if (Math.abs(sum - trueCost.totalTrueCost) > 0.005) {
       problems.push(`option ${rank}: parts add up to ${sum}, not ${trueCost.totalTrueCost}`);
     }
-    if (checks.conciergeFeeUsd !== undefined && trueCost.currency === "USD") {
-      expectEqual(`option ${rank} concierge fee`, trueCost.conciergeFee, checks.conciergeFeeUsd);
+    const { baseFare, currency, mandatoryBagFee, conciergeFee } = trueCost;
+    const possibleFees = (mandatoryBagFee > 0 ? [1, 2, 3, 4] : [0]).map((paidBags) =>
+      getServiceFee(baseFare, currency, paidBags, isPremium)
+    );
+    if (!possibleFees.includes(conciergeFee)) {
+      problems.push(`option ${rank}: service fee ${conciergeFee} is not one of ${possibleFees.join(", ")}`);
     }
     if (!plainReply.includes(String(trueCost.totalTrueCost))) {
       problems.push(`option ${rank}: reply does not show the total ${trueCost.totalTrueCost}`);
@@ -143,7 +150,7 @@ async function runCase(testCase: RunnableCase): Promise<CaseResult> {
       turns = await runTurns(testCase);
     } catch (err) {
       // Gemini's free tier allows 15 requests a minute; wait once for it to reset
-      if ((err as { status?: number })?.status !== 429) throw err;
+      if (!(err instanceof GeminiLimitError) || err.daily) throw err;
       console.log(`[wait] ${testCase.id}: Gemini rate limit, retrying shortly`);
       await new Promise((resolve) => setTimeout(resolve, RATE_LIMIT_WAIT_MS));
       turns = await runTurns(testCase);

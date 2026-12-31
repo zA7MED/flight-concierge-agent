@@ -1,9 +1,10 @@
 // src/scripts/testBookingSafety.ts
 // Offline tests for checkout, Agent 2 hand-off, new travelers and webhook signatures.
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Request } from "express";
-import type { CreateOrder } from "@duffel/api/types";
+import type { CreateOrder, SeatMap } from "@duffel/api/types";
 import { validateTwilioWebhookRequest } from "../config/twilio.js";
 import type { CheckoutRouteDeps, DuffelLiveOfferForOrder } from "../routes/checkoutRoutes.js";
 import { createApp } from "../server.js";
@@ -16,8 +17,13 @@ import {
   type CheckoutRecoveryDeps,
 } from "../services/checkoutRecovery.js";
 import type { TravelerDetails } from "../services/travelerDetails.js";
+import { runBookingAgentWithSession } from "../agents/bookingAgent.js";
+import { withDisruptionCare } from "../services/disruptionCare.js";
+import { hasInventedLink } from "../services/replyCheck.js";
+import { asksForSeat } from "../services/travelerEvidence.js";
 import type { SelectionResult } from "../services/offerRefresh.js";
 import {
+  createBookingTools,
   executeCreateCheckoutLink,
   executeGetOfferDetails,
   executeSaveTravelerDetails,
@@ -122,6 +128,37 @@ function makeSession(overrides: Partial<BookingAgentContext> = {}): BookingAgent
   };
 }
 
+/** Outbound: 1A costs 20, 1B is free, 1C is taken, 1D is for someone else. Return: 2A costs 30. */
+function makeSeatMaps(): SeatMap[] {
+  const seat = (designator: string, amount?: string, passengerId = "pas_1", currency = "USD") => ({
+    type: "seat",
+    designator,
+    name: "Standard seat",
+    disclosures: [],
+    available_services: amount
+      ? [{ id: `seat_${designator}`, passenger_id: passengerId, total_amount: amount, total_currency: currency }]
+      : [],
+  });
+  const map = (segmentId: string, elements: unknown[]) => ({
+    id: `sea_${segmentId}`,
+    slice_id: "",
+    segment_id: segmentId,
+    cabins: [
+      {
+        aisles: 1,
+        rows: [
+          { sections: [{ elements: [{ type: "exit_row" }] }, { elements: [{ type: "exit_row" }] }] },
+          { sections: [{ elements }, { elements: [{ type: "empty" }] }] },
+        ],
+      },
+    ],
+  });
+  return [
+    map("seg_back", [seat("2A", "30.00"), seat("2B", "30.00", "pas_1", "EUR")]),
+    map("seg_out", [seat("1A", "20.00"), seat("1B", "0.00"), seat("1C"), seat("1D", "20.00", "pas_2")]),
+  ] as unknown as SeatMap[];
+}
+
 interface CheckoutCase {
   offer?: Record<string, unknown>;
   clicks?: number;
@@ -129,6 +166,8 @@ interface CheckoutCase {
   orderExistsAtDuffel?: boolean;
   saveFails?: boolean;
   savedOrders?: BookedOrder[];
+  seatRequest?: Record<string, unknown>; // Extra fields sent with the payment
+  seatMapFails?: boolean;
 }
 
 async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: CheckoutCase) {
@@ -158,9 +197,10 @@ async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: 
     updateCheckoutSessionStatus: async (_id, status) => {
       checkout.status = status;
     },
-    switchCheckoutSessionStatus: async (_id, from, to) => {
+    switchCheckoutSessionStatus: async (_id, from, to, flightSummary) => {
       if (checkout.status !== from) return false;
       checkout.status = to;
+      if (flightSummary) checkout.flightSummary = flightSummary;
       return true;
     },
     getSavedProfileByPhone: async () => profile,
@@ -177,6 +217,10 @@ async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: 
     },
     getBookedOrdersByPhone: async () => options.savedOrders ?? [],
     getDuffelOfferById: async () => makeLiveOffer(offer),
+    getSeatMaps: async () => {
+      if (options.seatMapFails) throw new Error("Duffel is down");
+      return makeSeatMaps();
+    },
     createDuffelOrder: async (payload) => {
       const error = orderErrors[payloads.length];
       payloads.push(payload);
@@ -199,11 +243,13 @@ async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: 
     const res = await fetch(`${base}/api/confirm-booking`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: "tok", acceptFareRules: true }),
+      body: JSON.stringify({ token: "tok", acceptFareRules: true, ...options.seatRequest }),
     });
     return { http: res.status, body: (await res.json()) as Record<string, any> };
   };
 
+  const seatsRes = await fetch(`${base}/api/checkout/tok/seats`);
+  const seats = (await seatsRes.json()) as Record<string, any>;
   const together = await Promise.all(Array.from({ length: clicks }, click));
   const retry = await click();
   const open = async (atMs: number) => {
@@ -214,7 +260,7 @@ async function runCheckout({ offer, clicks = 1, orderErrors = [], ...options }: 
   const reopened = await open(NOW);
   const reopenedLater = await open(Date.parse(SOON) + 6 * 60_000);
   server.close();
-  return { together, retry, reopened, reopenedLater, payloads, sent };
+  return { seats, together, retry, reopened, reopenedLater, payloads, sent, checkout };
 }
 
 async function testCheckout() {
@@ -276,6 +322,195 @@ async function testCheckout() {
   assert.equal(run.reopened.body.existingOrder.bookingReferencePNR, "MINE01");
 }
 
+async function testDisruptionCare() {
+  // Never added unless asked for, and the page starts without it
+  let run = await runCheckout({});
+  assert.equal(run.together[0].body.order.totalPaid, 265);
+  assert.equal(run.together[0].body.order.flight.disruptionCare, undefined);
+
+  // $7 for the traveler, nothing more for the airline
+  run = await runCheckout({ seatRequest: { disruptionCare: true, expectedTotal: 272 } });
+  assert.equal(run.together[0].body.order.totalPaid, 272);
+  assert.equal(run.together[0].body.order.flight.disruptionCare, "bought");
+  assert.equal(run.payloads[0].payments?.[0].amount, "260.00");
+  assert.match(run.sent[0], /Disruption care: included/);
+
+  // With seats, both are in the total
+  const seatServiceIds = ["seat_2A", "seat_1A"];
+  run = await runCheckout({ seatRequest: { seatServiceIds, disruptionCare: true, expectedTotal: 332 } });
+  assert.equal(run.together[0].body.order.totalPaid, 332);
+  assert.equal(run.payloads[0].payments?.[0].amount, "310.00");
+
+  // A total the traveler did not see books nothing
+  for (const seatRequest of [{ disruptionCare: true }, { disruptionCare: true, expectedTotal: 265 }]) {
+    run = await runCheckout({ seatRequest });
+    assert.deepEqual([run.together[0].http, run.together[0].body.reason], [409, "total_changed"]);
+    assert.equal(run.payloads.length, 0);
+  }
+  run = await runCheckout({ seatRequest: { disruptionCare: "yes" } });
+  assert.equal(run.together[0].http, 400);
+
+  // Refused payment: the page starts again without it, and a retry charges it once
+  const refused = { meta: { status: 422 }, errors: [{ message: "invalid" }] };
+  run = await runCheckout({
+    orderErrors: [refused, refused],
+    seatRequest: { disruptionCare: true, expectedTotal: 272 },
+  });
+  assert.deepEqual([run.together[0].http, run.retry.http], [502, 502]);
+  assert.equal(run.reopened.body.flightSummary.trueCost.totalTrueCost, 265);
+  assert.equal(run.reopened.body.flightSummary.disruptionCare, undefined);
+  assert.equal(run.reopened.body.carePrice, 7);
+
+  // Business and first class: included, never charged
+  const premium = { ...structuredClone(flight), disruptionCare: "included" as const };
+  for (const wanted of [true, false]) assert.deepEqual(withDisruptionCare(premium, wanted), premium);
+}
+
+async function testSeats() {
+  // The map shows our fee inside the price, in travel order, and only seats this traveler can buy
+  const picked = { seatServiceIds: ["seat_2A", "seat_1A"], expectedTotal: 325 };
+  let run = await runCheckout({ clicks: 3, seatRequest: picked });
+  assert.equal(run.seats.feePerSeat, 5);
+  assert.deepEqual(run.seats.flights.map((f: { segmentId: string }) => f.segmentId), ["seg_out", "seg_back"]);
+  assert.deepEqual(
+    run.seats.flights[0].rows[1].sections[0].map((cell: Record<string, unknown>) => [cell.designator, cell.price]),
+    [["1A", 25], ["1B", 0], ["1C", undefined], ["1D", undefined]]
+  );
+  assert.equal(run.seats.flights[0].rows[0].exit, true);
+
+  // 265 for the trip + 25 + 35. The airline gets its own prices only: 260 + 20 + 30
+  assert.deepEqual(run.together.map((r) => r.http).sort(), [200, 409, 409]);
+  assert.equal(run.payloads.length, 1);
+  assert.equal(run.payloads[0].payments?.[0].amount, "310.00");
+  assert.deepEqual(run.payloads[0].services?.map((s) => s.id), ["bag_out", "bag_back", "seat_2A", "seat_1A"]);
+  const paid = run.together.find((r) => r.http === 200)!;
+  assert.equal(paid.body.order.totalPaid, 325);
+  assert.match(run.sent[0], /Seats: 1A \(.*\), 2A \(/);
+  assert.equal(run.sent.length, 1);
+
+  // A free seat costs nothing
+  run = await runCheckout({ seatRequest: { seatServiceIds: ["seat_1B"], expectedTotal: 265 } });
+  assert.equal(run.together[0].body.order.totalPaid, 265);
+  assert.equal(run.payloads[0].payments?.[0].amount, "260.00");
+
+  // Taken, someone else's, another currency, two on one flight, or not the total on the page
+  for (const seatRequest of [
+    { seatServiceIds: ["seat_1C"], expectedTotal: 265 },
+    { seatServiceIds: ["seat_1D"], expectedTotal: 290 },
+    { seatServiceIds: ["seat_2B"], expectedTotal: 300 },
+    { seatServiceIds: ["seat_1A", "seat_1B"], expectedTotal: 290 },
+    { seatServiceIds: ["seat_1A"], expectedTotal: 285 },
+    { seatServiceIds: ["seat_1A"] },
+  ]) {
+    run = await runCheckout({ seatRequest });
+    assert.deepEqual([run.together[0].http, run.together[0].body.reason], [409, "seat_unavailable"]);
+    assert.equal(run.payloads.length, 0);
+    assert.deepEqual([run.reopened.http, run.reopened.status], [200, "pending"], "they can try again");
+  }
+  run = await runCheckout({ seatMapFails: true, seatRequest: picked });
+  assert.deepEqual([run.seats.flights, run.together[0].http, run.payloads.length], [[], 409, 0]);
+  run = await runCheckout({ seatMapFails: true });
+  assert.equal(run.together[0].http, 200, "a trip without seats can still be booked");
+  for (const seatServiceIds of ["seat_1A", [1], ["seat_1A", "seat_1A"], Array(9).fill("x")]) {
+    run = await runCheckout({ seatRequest: { seatServiceIds, expectedTotal: 290 } });
+    assert.equal(run.together[0].http, 400);
+  }
+
+  // Interrupted payment: the seats are saved with the link, so the booking is recorded in full
+  run = await runCheckout({ orderErrors: [new Error("timed out")], seatRequest: picked });
+  assert.equal(run.together[0].http, 502);
+  assert.equal(run.checkout.flightSummary.trueCost.totalTrueCost, 325);
+  // Refused payment: the page starts again without the old seats, and a retry charges them once
+  const refused = { meta: { status: 422 }, errors: [{ message: "invalid" }] };
+  run = await runCheckout({ orderErrors: [refused, refused], seatRequest: picked });
+  assert.deepEqual([run.together[0].http, run.retry.http], [502, 502]);
+  assert.equal(run.payloads[1].payments?.[0].amount, "310.00");
+  assert.equal(run.reopened.body.flightSummary.trueCost.totalTrueCost, 265);
+  assert.equal(run.reopened.body.flightSummary.seats, undefined);
+}
+
+async function testSeatReplies() {
+  const confirmed = (picked: RankedFlight): SelectionResult => ({ status: "confirmed", flight: picked, refreshed: false });
+  const link = async (maps: SeatMap[] | null, message: string) => {
+    const { deps } = makeToolDeps(confirmed, {}, maps ?? []);
+    if (!maps) deps.getSeatMaps = async () => { throw new Error("slow"); };
+    const session = makeSession({ userMessages: [message] });
+    const details = await executeGetOfferDetails(pickFirst, session, deps);
+    const result = await executeCreateCheckoutLink({ offerId: "off_1" }, session, deps);
+    return { choice: details.seatChoice ?? "", reply: String(result.replyText) };
+  };
+  let answer = await link(makeSeatMaps(), "1");
+  assert.match(answer.choice, /^Available/);
+  assert.match(answer.reply, /You can choose your seat on the same page/);
+  answer = await link([], "Option 1, window seat please");
+  assert.match(answer.choice, /^Not available/);
+  assert.match(answer.reply, /no seat choice here/);
+  assert.doesNotMatch((await link([], "1")).reply, /seat/i, "nothing about seats unless asked");
+  answer = await link(null, "I want an aisle seat");
+  assert.match(answer.choice, /^Unknown/);
+  assert.doesNotMatch(answer.reply, /seat/i);
+
+  for (const text of [
+    "Can I choose my seat?", "flight to London tomorrow, window seat", "I want to sit next to the window",
+    "ابي اختار مقعد", "عايز كرسي جنب الشباك", "ممكن أختار الكرسي؟", "أبي مقعد عند النافذة",
+  ]) assert.equal(asksForSeat([text]), true, text);
+  for (const text of ["2 seats to London", "Dubai to London on Friday morning", "ابي رحلة لندن بكرة", "Option 1"]) {
+    assert.equal(asksForSeat([text]), false, text);
+  }
+}
+
+/** The model once sent a payment link made from the offer ID instead of calling the tool. */
+async function testInventedLink() {
+  const real = `https://najm.test/checkout/${"a".repeat(32)}`;
+  assert.equal(hasInventedLink(`Pay here: ${real}.`, real), false);
+  assert.equal(hasInventedLink("No link here", ""), false);
+  assert.equal(hasInventedLink(`Pay here: ${real}`, ""), true);
+  const fake = "https://najm.test/checkout/off_1";
+  assert.equal(hasInventedLink(`Pay here: ${fake}`, fake), true, "an old made-up link stays wrong");
+
+  const requests: { tool_choice?: unknown }[] = [];
+  let obeys = true;
+  const model = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const request = JSON.parse(body) as { tool_choice?: unknown };
+      requests.push(request);
+      const forced = typeof request.tool_choice === "object";
+      const message = forced && obeys
+        ? { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: {
+            name: "create_checkout_link", arguments: '{"offerId":"off_1","continueWithoutExtraBags":false}' } }] }
+        : { role: "assistant", content: `Tap to pay: ${fake}` };
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ id: "1", object: "chat.completion", created: 0, model: "fake",
+        choices: [{ index: 0, finish_reason: "stop", message }] }));
+    });
+  });
+  await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
+  process.env.GEMINI_API_KEY = "fake";
+  process.env.GEMINI_BASE_URL = `http://127.0.0.1:${(model.address() as AddressInfo).port}/`;
+  try {
+    const confirmed = (picked: RankedFlight): SelectionResult => ({ status: "confirmed", flight: picked, refreshed: false });
+    const send = async () => {
+      const { deps } = makeToolDeps(confirmed);
+      return runBookingAgentWithSession(makeSession(), "Option 1", [], {
+        toolsOverride: Object.values(createBookingTools(deps)),
+        persistSession: false,
+      });
+    };
+    const fixed = await send();
+    assert.equal(requests.length, 2);
+    assert.deepEqual(fixed.toolCalls, ["create_checkout_link"]);
+    assert.match(fixed.reply, /\/checkout\/[\w-]{32}\nThe link works until \d\d:\d\d Dubai time/);
+    assert.ok(!fixed.reply.includes(fake));
+
+    obeys = false;
+    assert.match((await send()).reply, /^I couldn't create the payment link/);
+  } finally {
+    model.close();
+  }
+}
+
 async function testInterruptedPayment() {
   const checkout: CheckoutSession = {
     sessionId: "chk_1", token: "tok", phoneNumber: profile.phoneNumber, passengerId: profile.id,
@@ -321,7 +556,8 @@ async function testInterruptedPayment() {
 
 function makeToolDeps(
   resolveFlight: (flight: RankedFlight) => SelectionResult,
-  offer: Record<string, unknown> = {}
+  offer: Record<string, unknown> = {},
+  seatMaps: SeatMap[] = []
 ) {
   const links: CheckoutSession[] = [];
   const profiles: SavedProfile[] = [];
@@ -337,6 +573,7 @@ function makeToolDeps(
       }
     },
     getDuffelOfferById: async (id) => ({ ...makeLiveOffer(offer), id }),
+    getSeatMaps: async () => seatMaps,
     getSavedProfileByPhone: async () => null,
     createCheckoutSession: async (checkout) => {
       links.push(checkout);
@@ -407,7 +644,8 @@ async function testOfferRefreshInAgent2() {
     session,
     deps
   );
-  assert.equal(link.totalTrueCost, 205);
+  assert.equal(link.totalTrueCost, 206, "the fee for the bag is dropped too");
+  assert.equal(links[0].flightSummary.trueCost.conciergeFee, 6);
   assert.equal(links[0].flightSummary.requestedCheckedBags, 0);
 }
 
@@ -556,6 +794,10 @@ function testWebhookSignature() {
 
 async function main() {
   await testCheckout();
+  await testSeats();
+  await testDisruptionCare();
+  await testSeatReplies();
+  await testInventedLink();
   await testInterruptedPayment();
   await testOfferRefreshInAgent2();
   await testNewTraveler();

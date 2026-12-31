@@ -19,7 +19,7 @@ import {
   type CheckoutRouteDeps,
   type DuffelLiveOfferForOrder,
 } from "../routes/checkoutRoutes.js";
-import { formatBookingConfirmation, formatTripExtras } from "../services/chatMessages.js";
+import { formatBookingConfirmation } from "../services/chatMessages.js";
 import type { WhatsAppWebhookDeps } from "../routes/whatsappWebhook.js";
 import { createApp } from "../server.js";
 import {
@@ -239,6 +239,7 @@ async function testBookingTools() {
     expires_at: "2026-12-25T12:25:00Z",
     total_amount: "420.00",
     total_currency: "USD",
+    passengers: [{ id: "pas_1" }],
     passenger_identity_documents_required: true,
     conditions: {
       refund_before_departure: { allowed: false },
@@ -259,6 +260,7 @@ async function testBookingTools() {
         : { status: "unavailable", alternatives: [] },
     saveProfile: async (p) => p,
     expirePendingCheckoutSessions: async () => {},
+    getSeatMaps: async () => [],
     getDuffelOfferById: async (id) => {
       if (id === "off_live_001") return liveOffer;
       throw Object.assign(new Error("Offer expired"), { status: 410 });
@@ -565,6 +567,7 @@ async function testExpressHttpEndToEnd() {
       return order;
     },
     getBookedOrdersByPhone: async () => [...orderStore.values()],
+    getSeatMaps: async () => [],
     getDuffelOfferById: async (offerId) => {
       if (offerId === "off_live_001") return liveOfferForOrder;
       throw Object.assign(new Error("Offer expired"), { status: 410 });
@@ -853,7 +856,7 @@ async function testExpressHttpEndToEnd() {
     assert.equal(confirmExpiredRes.status, 410);
     assert.equal(createdDuffelPayloads.length, 0);
 
-    // 11. POST /api/confirm-booking on valid token -> issues Duffel Sandbox order, saves PNR, sends 2 WhatsApp messages
+    // 11. POST /api/confirm-booking on valid token -> issues Duffel Sandbox order, saves PNR, sends the confirmation
     const confirmRes = await fetch(`${base}/api/confirm-booking`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -864,13 +867,11 @@ async function testExpressHttpEndToEnd() {
       ok: boolean;
       order: BookedOrder;
       whatsappDelivered: boolean;
-      upsellDelivered: boolean;
     };
     assert.equal(confirmJson.ok, true);
     assert.equal(confirmJson.order.bookingReferencePNR, "ABC123");
     assert.equal(confirmJson.order.duffelOrderId, "ord_duffel_sandbox_777");
     assert.equal(confirmJson.whatsappDelivered, true);
-    assert.equal(confirmJson.upsellDelivered, true);
 
     // Verify Duffel order payload includes instant type, passenger passport doc, checked bag service, and exact balance payment (420 + 35 = 455.00)
     assert.equal(createdDuffelPayloads.length, 1);
@@ -882,14 +883,13 @@ async function testExpressHttpEndToEnd() {
     assert.equal(payload.services?.[0].id, "ase_checked_bag_01");
     assert.equal(payload.payments?.[0].amount, "455.00");
 
-    // Verify Supabase order saved + checkout confirmed + 2 Arabic WhatsApp messages (PNR + Phase 2 upsell)
+    // Verify Supabase order saved + checkout confirmed + one Arabic confirmation, with no offer of hotels or eSIMs
     assert.equal(orderStore.size, 1);
     assert.equal(checkoutStore.get(activeToken)?.status, "confirmed");
     assert.equal(sessionState.latestOrderId, confirmJson.order.id);
-    assert.equal(sentWhatsApps.length, 2);
+    assert.equal(sentWhatsApps.length, 1);
     assert.ok(sentWhatsApps[0].body.includes("ABC123"));
-    assert.ok(sentWhatsApps[1].body.includes("Duffel Stays"));
-    assert.ok(sentWhatsApps[1].body.includes("Airalo"));
+    assert.ok(!/esim|airalo|duffel stays|فنادق/i.test(sentWhatsApps[0].body));
 
     // 12. Replay protection: confirming same token twice returns 409 and NEVER double-books
     const replayRes = await fetch(`${base}/api/confirm-booking`, {
@@ -900,15 +900,13 @@ async function testExpressHttpEndToEnd() {
     assert.equal(replayRes.status, 409);
     assert.equal(createdDuffelPayloads.length, 1, "Replay must NEVER trigger a second Duffel order");
 
-    // 13. English confirmation & upsell message formatters
+    // 13. English confirmation message
     assert.ok(!JSON.stringify(confirmJson).includes("A12345678"), "Passport must stay private");
     const [savedOrder] = [...orderStore.values()];
     const enTicket = formatBookingConfirmation(savedOrder, "en");
-    const enUpsell = formatTripExtras("LHR", "en");
     assert.ok(enTicket.includes("ABC123") && enTicket.includes("Emirates"));
-    assert.ok(enUpsell.includes("London") && enUpsell.includes("Airalo"));
 
-    console.log("  [PASS] Full Express HTTP integration (health, WhatsApp sync/async/voice/sig, checkout UI, Duffel PNR, upsell, replay guard).");
+    console.log("  [PASS] Full Express HTTP integration (health, WhatsApp sync/async/voice/sig, checkout UI, Duffel PNR, replay guard).");
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))
@@ -937,6 +935,7 @@ async function testPostBookingSelfService() {
     expirePendingCheckoutSessions: async () => undefined,
     resolveFlight: async () => ({ status: "unavailable", alternatives: [] }),
     saveProfile: async (p) => p,
+    getSeatMaps: async () => [],
     getDuffelOfferById: async () => {
       throw new Error("not needed");
     },

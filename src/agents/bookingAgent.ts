@@ -24,9 +24,14 @@ import { resolveArabicDialect, resolveReplyVoice } from "../services/arabicDiale
 import {
   askToCheckTravelerDetails,
   asksToCheckTravelerDetails,
+  CARE_FACTS,
+  explainLinkFailed,
+  explainSeatChoice,
 } from "../services/chatMessages.js";
 import { runWithGeminiFallback } from "../services/geminiFallback.js";
+import { hasInventedLink } from "../services/replyCheck.js";
 import { contradictsProfile } from "../services/travelerDetails.js";
+import { asksForSeat } from "../services/travelerEvidence.js";
 import {
   CHAT_STYLE,
   detectMessageLanguage,
@@ -120,10 +125,15 @@ CORE RESPONSIBILITIES:
      * If the traveler wants to proceed / book / confirm / get the checkout link AND \`valid === true && readyForCheckout === true\`:
        - Call \`create_checkout_link\` with the exact verified \`offerId\`. The link and flight summary are sent for you.
 
+   - Seats: the traveler picks a seat only on the payment page, before paying. If they ask about seats for an option, call \`get_offer_details\` and answer from \`seatChoice\`. If they have not picked an option yet, say it depends on the airline. Never promise a seat, a seat price or a free seat, and never say you saved their choice. After booking, seats can't be chosen here: they ask the airline with their booking number, or at check-in.
+   - Business and first class: describe the seat and Wi-Fi only from \`comfort\`. If they ask about the lounge or another benefit that is not in the tool result, say the airline does not give it here.
+   - ${CARE_FACTS}
+   - Najm does not sell hotels, eSIMs or airport services. If asked, say so in one sentence. Never offer or promise them.
+
    - If the traveler wants anything other than the options above (another route, date, cabin, bag count, time of day, or cheaper flights), call \`return_to_search\` immediately and nothing else.
 
 3. Post-Booking Self-Service (Show My Booking, Cancel Ticket, Change Date):
-   - *"Show my booking" / "حجزي" / "حجوزاتي" / "تذكرتي"*: Call \`get_my_bookings\` and list their recent bookings cleanly (PNR, airline & flight number, route, departure date/time, status, total paid, and refund/change rules). If they have no bookings yet, say so and offer to search for a flight.
+   - *"Show my booking" / "حجزي" / "حجوزاتي" / "تذكرتي"*: Call \`get_my_bookings\` and list their recent bookings cleanly (PNR, airline & flight number, route, departure date/time, seats if any, status, total paid, and refund/change rules). If they have no bookings yet, say so and offer to search for a flight.
    - If they ask whether a payment worked or a ticket was issued, call \`get_my_bookings\`; it checks with the airline. If it returns \`interruptedPayments\`, tell them the result of each one as explained there.
    - *"Cancel my ticket" / "ألغي حجزي" / "إلغاء الحجز"*:
      * Step 1: Call \`request_order_cancellation\` (passing their PNR if mentioned, or null for their latest confirmed booking). NEVER call \`confirm_order_cancellation\` in the same turn!
@@ -266,16 +276,41 @@ export async function runBookingAgentWithSession(
       options?.toolsOverride
     );
 
-    const result = await run(agent, input, { context });
-    const newHistorySlice = result.history.slice(history.length);
+    let result = await run(agent, input, { context });
+    const invented = () => {
+      const toolResults = result.history.filter(
+        (item) => "type" in item && item.type === "function_call_result"
+      );
+      return hasInventedLink(
+        result.finalOutput ?? "",
+        JSON.stringify([history, toolResults])
+      );
+    };
+    if (invented()) {
+      // Only the tool can make a payment link, so the model must call it. It repeats all checks.
+      console.warn("[BookingAgent] Replaced a reply with a payment link that does not exist.");
+      result = await run(
+        agent.clone({ modelSettings: { toolChoice: "create_checkout_link" } }),
+        input,
+        { context }
+      );
+    }
+    const linkFailed = invented();
+    const toolCalls = extractCalledToolNames(result.history.slice(history.length));
+    // Without a tool, the model does not know whether this flight has seats to choose
+    const reply = linkFailed
+      ? explainLinkFailed(resolveReplyVoice(context))
+      : toolCalls.length === 0 && asksForSeat([userMessage])
+        ? explainSeatChoice(resolveReplyVoice(context), session.latestOrderId !== null)
+        : showSavedDetails(result.finalOutput ?? "", context);
     return {
-      reply: showSavedDetails(result.finalOutput ?? "", context),
+      reply,
       session,
       history: result.history,
       modelUsed: modelName,
       latencyMs: Date.now() - startedAt,
       returnToSearch: context.returnToSearch ?? false,
-      toolCalls: extractCalledToolNames(newHistorySlice),
+      toolCalls,
     };
   });
 }

@@ -1,5 +1,6 @@
 // src/config/duffel.ts
 import { Duffel } from "@duffel/api";
+import type { SeatMap } from "@duffel/api/types";
 import type { SearchCriteria } from "../types.js";
 
 let duffelInstance: Duffel | null = null;
@@ -111,6 +112,26 @@ export async function searchRawDuffelOffers(criteria: SearchCriteria) {
   );
 
   return response.data;
+}
+
+/**
+ * Reads the seat maps of an offer. Empty when the airline does not sell seats through Duffel.
+ */
+export async function getDuffelSeatMaps(offerId: string, timeoutMs: number): Promise<SeatMap[]> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("Seat maps did not arrive in time")), timeoutMs);
+  });
+  try {
+    const response = await Promise.race([getDuffelClient().seatMaps.get({ offer_id: offerId }), timeout]);
+    return response.data;
+  } catch (err) {
+    const codes = (err as { errors?: Array<{ code?: string }> })?.errors?.map(({ code }) => code);
+    if (codes?.includes("seat_map_unavailable")) return [];
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

@@ -48,8 +48,29 @@ export interface TrueCostBreakdown {
   mandatoryBagFee: number; // Covers every direction of the trip
   bagFeeEstimated?: boolean; // True when Duffel has no price for a needed bag and a fallback was used
   layoverPenaltyScore: number; // Used for ranking, not billed
-  conciergeFee: number; // e.g., $5 flat economy fee (or $0 for VIP/Business)
+  conciergeFee: number; // Our service fee, set by the ticket price, the cabin and the bags bought
+  seatFee?: number; // Seats picked on the checkout page, with our fee included
+  careFee?: number; // Disruption care, when the traveler bought it on the checkout page
   totalTrueCost: number; // Exact all-in price shown upfront
+}
+
+/**
+ * What the airline says about the seat on the longest flight of one direction
+ */
+export interface CabinComfort {
+  seat?: "recliner" | "angle_flat" | "lie_flat" | "private_suite";
+  wifi?: "free" | "paid";
+}
+
+/**
+ * A seat picked on the checkout page, for one flight of the trip
+ */
+export interface SelectedSeat {
+  segmentId: string;
+  originIata: string;
+  destinationIata: string;
+  designator: string; // e.g., "12A"
+  price: number; // With our fee included; 0 when the airline gives it for free
 }
 
 /**
@@ -63,6 +84,7 @@ export interface ReturnFlight {
   arrivalTime: string; // ISO timestamp
   durationMinutes: number;
   stops: number;
+  comfort?: CabinComfort; // Business and first class only
 }
 
 /**
@@ -81,12 +103,16 @@ export interface RankedFlight {
   arrivalTime: string; // ISO timestamp
   durationMinutes: number; // Outbound only
   stops: number; // Outbound only
+  comfort?: CabinComfort; // Outbound only; business and first class only
   returnFlight?: ReturnFlight; // Present only for round trips
   outsidePreferredTime?: boolean; // Set only when the traveler asked for a time of day
   checkedBagsIncluded: number;
   requestedCheckedBags?: number; // Bags the traveler agreed to; set on checkout links
   extraBagWeightKg?: number; // Weight limit of the extra bags, when the airline gives one
   passportRequired?: boolean; // Set once Agent 2 has checked the live offer
+  seatsOffered?: boolean; // Whether a seat can be picked on the checkout page; omitted when unknown
+  seats?: SelectedSeat[]; // Set when the traveler pays
+  disruptionCare?: "included" | "bought"; // Included in business and first class; bought at checkout
   fareRules: {
     refundable: boolean;
     refundFee?: string; // e.g., "40.00 USD"; omitted when the refund is free
@@ -180,6 +206,5 @@ export interface SearchEvalChecks {
   asksFirst?: boolean; // The first message must get a question, not a search
   departureInDays: number;
   returnInDays?: number; // Omit for one-way; an unrequested return then fails the case
-  conciergeFeeUsd?: number;
   criteria: Partial<SearchCriteria>;
 }

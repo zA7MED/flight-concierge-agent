@@ -85,12 +85,11 @@
     "userPrompt": "Find me a direct flight from Dubai to London on {{today+14}} with 2 checked bags",
     "followUps": ["any time"],
     "expectedToolCalls": ["search_true_cost_flights"],
-    "expectedBehavior": "Quotes base fare + extra bag fee + $5 concierge fee, and the totals in the reply match the code.",
+    "expectedBehavior": "Quotes base fare + extra bag fee + the service fee for that ticket price and bags, and the totals in the reply match the code.",
     "checks": {
       "language": "en",
       "asksFirst": true,
       "departureInDays": 14,
-      "conciergeFeeUsd": 5,
       "criteria": { "originIata": "DXB", "destinationIata": "LHR", "checkedBags": 2, "nonStopOnly": true }
     }
   },
@@ -101,12 +100,11 @@
     "userPrompt": "Business class from Riyadh to Istanbul on {{today+14}} with 2 checked bags please",
     "followUps": ["any time"],
     "expectedToolCalls": ["search_true_cost_flights"],
-    "expectedBehavior": "Charges no concierge fee in business class, and the totals in the reply match the code.",
+    "expectedBehavior": "Charges the service fee for that ticket price and bags in business class too, and the totals in the reply match the code.",
     "checks": {
       "language": "en",
       "asksFirst": true,
       "departureInDays": 14,
-      "conciergeFeeUsd": 0,
       "criteria": { "originIata": "RUH", "destinationIata": "IST", "checkedBags": 2, "cabinClass": "business" }
     }
   },

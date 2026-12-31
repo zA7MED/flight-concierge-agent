@@ -1,68 +1,99 @@
-# Competitor Analysis & Business Model Strategy
-## Agentic AI Flight Concierge vs. Legacy Travel Giants & 2026 AI Competitors
+# Najm (نجم): Competitor Analysis & Business Case
+
+Checked on 30 December 2026. Each number is marked as **sourced**, **tested** (our own test) or **estimate** (our assumption).
 
 ---
 
-### 1. Executive Summary
-The online travel industry is undergoing a structural shift from ad-driven web portals to conversational, agentic booking. While multi-billion-dollar incumbents (Skyscanner, Wego, Booking.com, Expedia) still rely on form-heavy web interfaces, a first wave of AI flight-booking products emerged in 2026 (Mindtrip Flights, Meera by HappyFares, SriLankan LIA, Navan Edge). 
+### 1. Our Position
 
-Rather than claiming to be the only AI chatbot in travel, our strategy is **Global Engine, MENA Launchpad**: we combine worldwide 500+ airline connectivity via Duffel NDC/GDS with a flagship native iOS + WhatsApp experience, upfront True-Cost ranking, bilingual English/Arabic intelligence, and autonomous post-booking disruption recovery.
+> **Najm gives travelers their time back. Book in one chat, and if your flight is cancelled or badly delayed, Najm messages you first, finds new flights and shows your refund.**
+
+Many products help people find or book a flight. We compete on what happens next:
+
+1. **Time saved:** no comparing tabs, no long forms, no waiting on hold.
+2. **Help after booking:** delay and cancellation alerts, rebooking and refunds in the same chat.
+3. **Low, visible fees:** the full price, bags and our fee included, before the traveler pays.
+
+Arabic (Gulf, Egyptian and neutral) and WhatsApp make this easy to use here. They support our case but are not our main difference, because Almosafer already offers both.
+
+**What is simulated today:** delay and cancellation alerts start from our simulator, bookings run in Duffel's test system, and no card is charged. Live airline alerts come in Phase 2.
 
 ---
 
-### 2. Competitive Landscape
+### 2. The Problem
 
-#### 2.1 Legacy Metasearch Lead Generators (Wego, Skyscanner, Google Flights, Kayak)
-* **How They Work:** Aggregate flight prices and redirect users to external airline or OTA websites. They do not issue tickets or manage post-booking disruptions.
-* **Business Model:** Affiliate referral fees ($1–$5 or $1\% - 3\%$) and sponsored ad placements.
-* **Weaknesses:** Ad-biased rankings, stripped-down base fares that hide baggage fees, and multi-tab checkout friction.
+* **Booking takes time.** Travelers spend an average of 303 minutes on travel content in the 45 days before booking a trip (sourced: [Expedia Group, 2023](https://partner.expediagroup.com/en-us/resources/blog/path-to-purchase-insights), seven countries, the whole trip and not only the flight).
+* **Disruption is worse.** Weeks into the March 2026 Gulf airspace closures, tens of thousands of passengers were still stranded. Some described hours on hold, repeated cancellations and airlines that failed to rebook them (sourced: [Bloomberg report in China Daily](https://www.chinadailyhk.com/article/631071)).
+* **Refunds get stuck between companies.** In the UAE, a refund for a ticket booked through an agent must usually be processed by that agent (sourced: Gulf News guidance of 11 May 2026, [quoted here](https://www.bearingnorthai.com/blog/flight-disruptions-uae-travel-agency-whatsapp)). Good after-sale service is therefore part of the job, not an extra.
 
-#### 2.2 Mass & Budget OTAs (Booking.com, Expedia, Kiwi, GotoGate)
-* **How They Work:** Issue tickets directly via GDS/NDC on cluttered web and mobile portals.
-* **Business Model:** Sell economy flights at break-even (or bait-and-switch headline fares) to cross-sell high-margin hotels ($15\% - 25\%$ commission) or charge $30–$80 checkout add-on fees for bags and support.
-* **Weaknesses:** Lengthy form-filling, checkout price jumps, and zero conversational personalization.
+---
 
-#### 2.3 Emerging 2026 AI Flight-Booking Competitors
-| Product | What It Does | Strategic Gap / Limitation |
+### 3. Time Saved
+
+| Task | Today | With Najm | Evidence for Najm |
+|---|---|---|---|
+| Find and book a flight | 303 minutes of travel content before booking a trip | About 28 seconds of Najm working time, plus the traveler's own typing and reading | Tested once, Duffel Sandbox |
+| Get a new flight after a cancellation | Hours on hold for some passengers in March 2026 | About 20 seconds after the traveler confirms | Tested once, Duffel Sandbox, simulated cancellation |
+| Know the refund for the old ticket | Contact the airline or agent | Amount shown in the chat before anything is cancelled | Tested, Duffel Sandbox. The money itself depends on the airline. For round trips, Najm keeps the old ticket so the return flight is not lost |
+
+These rows do not measure exactly the same thing, so we must not say "Najm saves five hours". The user tests (BRD section 6.5) will time the same task with and without Najm. Use that number in the pitch.
+
+---
+
+### 4. Competitors
+
+#### 4.1 The three that matter most
+
+| Product | Strengths | Where Najm differs |
 |---|---|---|
-| **Mindtrip Flights** (Sabre + PayPal, May 2026) | Live GDS inventory across 400+ airlines with in-chat web checkout via PayPal. | US-focused web chat; lacks native iOS/Apple Pay, WhatsApp workflow, Arabic dialect support, and GCC regional features. |
-| **Meera by HappyFares** (India) | Chat-to-UPI booking via WhatsApp and mobile app built for Indian domestic travelers. | India-only focus (UPI/Hinglish); validates our regional wedge and App + WhatsApp hybrid model, but does not serve MENA or global flyers. |
-| **SriLankan Airlines LIA** (CodeGen) | Multi-agent in-chat booking powered by an MCP flight agent. | Single-airline B2B bot locked to SriLankan Airlines inventory only. |
-| **Navan Edge** | AI travel assistant backed by human agents for disruption handling. | Enterprise B2B corporate travel tool; not a consumer concierge. |
-| **Google (Gemini + Google Flights)** | Live in-chat flight prices and early agentic booking previews (I/O 2026). | Broad horizontal search layer; lacks specialized MENA concierge workflows and dedicated post-booking disruption advocacy. |
+| **Almosafer** (Saudi Arabia) | Large, trusted brand. Search in plain Arabic or English. WhatsApp, where AI agents work beside staff, brings up to 10% of daily bookings ([Arab News](https://www.arabnews.jp/en/business/world-tourism-day-2026-how-ai-is-transforming-saudi-arabias-tourism-experience-3000396)) | Najm starts the conversation when a flight fails and rebooks in the same chat. We found no public evidence that Almosafer does this, which is not proof that it doesn't |
+| **Hopper** (disruption assistance) | Sells paid rebooking help, up to $2,000 per traveler on any airline ([Hopper](https://help.hopper.com/en_us/premium-disruption-assistance-ByKnGtdKD.md)). The Saudi airline flyadeal sells it too ([flyadeal](https://flyadeal-faq.hts.hopper.com/en_us/what-is-premium-disruption-assistance-HJmnapIExg.md)). It also has an AI agent for airlines and travel companies, by voice and chat ([HTS Assist](https://ciodive.com/press-release/20251001-hts-hopper-technology-solutions-unveils-new-generative-ai-travel-agent-h-1)) | flyadeal customers get an email with a link to a portal. Najm handles it inside the chat where the trip was booked. Hopper pays for the new ticket and Najm does not |
+| **Mindtrip Flights** (US) | Search, compare and pay in one chat, with Sabre inventory and PayPal ([Skift](https://skift.com/2026/05/06/sabre-mindtrip-paypal-launch-agentic-ai-travel-booking/)) | Najm works on WhatsApp, in Arabic dialects, and continues after the booking |
+
+Hopper is useful evidence for us: travel companies already sell disruption help as a paid extra, including in our region.
+
+#### 4.2 Others to know
+
+* **MakeMyTrip:** the largest online travel agency for flights in the UAE, with a projected 43% share in 2026 ([Khaleej Times](https://www.khaleejtimes.com/uae-online-travel-bookings-to-top-50-by-2030-as-market-rebounds)).
+* **SriLankan Airlines LIA:** full booking in chat, for one airline ([CodeGen](https://codegen.co.uk/blog/from-conversation-to-confirmation-powering-the-future-of-fully-bookable-travel-chatbots)).
+* **Navan Edge:** AI assistant backed by human agents ([Navan](https://navan.com/blog/what-is-ai-travel-agent)).
+* **Wego, Skyscanner, Google Flights:** strong for comparing prices.
+
+#### 4.3 Claims we should not make
+
+* "Others recommend, we complete the booking": Mindtrip and SriLankan Airlines already complete bookings in chat.
+* "The first" or "the only" Arabic or WhatsApp travel agent.
+* Telegram, automatic check-in or an "encrypted passport vault": not built.
+* "Choose your seat on any airline": Najm shows seats only when the airline offers them through Duffel.
 
 ---
 
-### 3. Business Model & Feature Comparison Matrix
+### 5. Feature Comparison
 
-| Dimension | Legacy Metasearch (Wego / Skyscanner) | Mass OTAs (Booking.com / Expedia) | 2026 AI Competitors (Mindtrip / Meera) | Our Agentic AI Concierge |
+| | Price comparison sites | Online travel agencies | Najm today | Najm later |
 |---|---|---|---|---|
-| **Interface** | Cluttered web/app with 50+ filters | Multi-tab booking forms | Web chat (Mindtrip) or India-only app (Meera) | **Native iOS App (Generative UI, OCR, Apple Pay) + WhatsApp** |
-| **Booking Execution** | External redirect link | Direct web checkout | Direct in-chat checkout | **Direct Duffel NDC/GDS issuance in $< 30$s** |
-| **Pricing Transparency** | Stripped-down base fare | Standard fare + checkout add-ons | Varies; often base-fare first | **True-Cost upfront (bags & layovers ranked first)** |
-| **Regional & Global Fit** | Global, generic UX | Global, generic UX | US-centric or India-centric | **Global 500+ airlines, MENA-first (English/Arabic, GCC UX)** |
-| **Post-Booking Agency** | None | Manual customer support | Limited (outside enterprise Navan) | **Autonomous webhook delay detection & backup rebooking** |
+| **Where** | Web and app | Web and app | WhatsApp and web chat | iOS app |
+| **Booking** | Usually on another site | On their site | In the chat, with a payment page (test mode) | Real payments |
+| **Price shown** | Fare first | Fare, extras often added later | Ticket, bags, seats (when the airline offers them) and our fee together | One total for a whole family |
+| **Flight cancelled** | Contact the airline | Contact support or the airline | Alert, up to 2 new flights, rebooking in the chat (simulated alerts) | Live airline alerts |
+| **Refund** | Contact the airline | Request through the agency | Amount shown before cancelling, then cancelled in the chat | Follow-up until the money arrives |
 
 ---
 
-### 4. Our Sustainable Unit Economics (Zero Checkout Surprises)
+### 6. How Najm Earns
 
-To match direct airline economy pricing while building a profitable, capital-efficient startup, our model relies on verified wholesale API costs and five transparent revenue pillars:
+Full numbers are in BRD section 6. In short:
 
-#### 4.1 Verified Wholesale Cost Structure (`duffel.com/pricing`)
-* **Order Fee:** $3.00 per confirmed order.
-* **Managed Content Fee:** 1% of total order value.
-* **Ancillary Fee:** $2.00 per paid ancillary (checked bags, seat selection).
-* **Eliminating Card Processing Drag:** Using **Duffel Direct Card Pass-Through (`type: "card"`)**, the traveler's card is passed directly to the airline. The airline absorbs the ~2.9% credit card acquiring fee, protecting our margins on base fares.
+1. **Service fee:** $5 to $9 on tickets up to $500, which mostly covers our costs. More on expensive tickets.
+2. **Extra bags:** $5 for each extra bag bought, shown inside the service fee.
+3. **Business and first class:** 3% of the ticket, at least $25 and at most $199 (2% above $10,000).
+4. **Seats:** $5 for each paid seat.
+5. **Disruption care:** an optional extra on the payment page, with a test price of $7. Included for business and first class. With it, a replacement flight has no service fee; without it, the normal fee applies.
 
-#### 4.2 Revenue Pillars
-1. **Zero-Markup Economy Base Fares:** Match direct airline base prices to build immediate consumer trust.
-2. **Bundled Retail Ancillary Margins:** Include a standard $5–$10 retail margin on checked bags and preferred seat selection, displayed upfront inside the single True-Cost quote so the price never jumps at checkout.
-3. **Dynamic Premium Cabin Markups:** Apply a **2%–5% markup** on Business Class, First Class, and last-minute bookings ($50–$150+ net profit per ticket).
-4. **High-Margin Travel Cross-Sells:** Immediately after PNR issuance, offer curated hotels (Duffel Stays / LiteAPI) and roaming eSIMs (Airalo) generating **10%–20% partner commissions** built into standard retail rates.
-5. **VIP Subscription Tier:** Offer a **$9.99/month membership** for frequent flyers providing 0% markup across all cabins, priority autonomous disruption rebooking, and dedicated concierge support.
+Low economy fees bring travelers in. Business and first class, bags and seats are where most of the profit should come from. Family bookings and eSIMs come later.
 
 ---
 
-### 5. Conclusion & Competitive Moat
-General chatbots (ChatGPT, Claude, Perplexity) research flights but cannot transact, while 2026's first wave of AI booking tools are either US-centric web chats, single-airline bots, or India-only platforms. By pairing **global 500+ airline Duffel infrastructure** with a **native iOS + WhatsApp experience**, **bilingual English/Arabic intelligence**, **True-Cost upfront ranking**, and **proactive webhook disruption recovery**, we capture an underserved, high-spending MENA launchpad while scaling effortlessly worldwide.
+### 7. Our Advantage
+
+Booking in chat can be copied. What is harder to copy is the full service around one trip: the same chat that booked the ticket knows the traveler, sees the problem, finds the next flight, prevents a double booking and shows the refund. Our next advantage must come from real use: measured time saved, happy travelers after a disruption, and a licensed partner in the UAE.
