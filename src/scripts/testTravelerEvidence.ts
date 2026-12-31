@@ -123,6 +123,20 @@ assert.deepEqual(findMissingTripDetails(nothing, false, ["hello"], []), [
 assert.deepEqual(findMissingTripDetails(nothing, false, ["hello"], ["checkedBags", "preferredTime"]), [
   "origin", "destination", "departureDate",
 ]);
+// A wish is not a place or a date
+for (const [message, destination, departureDate, missing] of [
+  ["somewhere warm next week, cheap", "somewhere warm", "next week", ["destination", "departureDate"]],
+  ["عايز اروح مكان دافي الاسبوع الجاي", "مكان دافي", "الاسبوع الجاي", ["destination", "departureDate"]],
+  ["to Cape Town next Sunday", "to Cape Town", "next Sunday", []],
+  ["لدبي نهاية الاسبوع يوم الخميس", "لدبي", "يوم الخميس", []],
+  ["to Hot Springs, end of January, the 30th", "to Hot Springs", "the 30th", []],
+] as const) {
+  const wish = words({ destination, departureDate });
+  const messages = [message, "from Riyadh من الرياض"];
+  const onlyThese = (found: string[]) => found.filter((d) => d === "destination" || d === "departureDate");
+  assert.deepEqual(onlyThese(findMissingTripDetails(wish, false, messages, [])), missing, message);
+  assert.deepEqual(onlyThese(findUnsupportedDetails(criteria, wish, messages, null)), missing, message);
+}
 // The model may quote the whole request for details the traveler never gave
 {
   const message = "Business class from Riyadh to Istanbul on 12 January 2027 with 2 checked bags please";

@@ -15,6 +15,7 @@ import {
 import { normalizeWhatsAppNumber, toE164PhoneNumber } from "../config/twilio.js";
 import { keepBookableOffers } from "../config/webChat.js";
 import { sendWhatsAppNotification } from "../config/whatsapp.js";
+import { SUPPORT_EMAIL } from "../services/support.js";
 import { startPendingDisruption } from "../services/pendingDisruption.js";
 import { appendConversationTurn } from "../services/sessionHistory.js";
 import {
@@ -97,6 +98,7 @@ export interface TriggerDisruptionInput {
   originIata?: string;
   destinationIata?: string;
   departureDate?: string;
+  scheduledDepartureTime?: string; // Local airport time
   scheduledArrivalTime?: string;
   status?: string;
   disruptionType?: string;
@@ -123,6 +125,7 @@ export interface NormalizedDisruptionContext {
   originIata: string;
   destinationIata: string;
   departureDate: string;
+  scheduledDepartureTime: string | null;
   scheduledArrivalTime: string | null;
   status: DisruptionStatus;
   delayMinutes: number;
@@ -450,6 +453,21 @@ function isDisruptedFlight(offer: RankableOffer, ctx: NormalizedDisruptionContex
   );
 }
 
+/** The traveler planned to leave at the booked time, so an earlier flight is no replacement. */
+function leavesTooEarly(offer: RankableOffer, ctx: NormalizedDisruptionContext): boolean {
+  const departure = offer.slices[0]?.segments[0]?.departing_at;
+  // Both are local times at the same airport, so they can be compared as text
+  return Boolean(
+    departure &&
+      ctx.scheduledDepartureTime &&
+      departure.slice(0, 16) < ctx.scheduledDepartureTime.slice(0, 16)
+  );
+}
+
+function isPossibleReplacement(offer: RankableOffer, ctx: NormalizedDisruptionContext): boolean {
+  return !isDisruptedFlight(offer, ctx) && !leavesTooEarly(offer, ctx);
+}
+
 function isOfferExpired(offer: { expires_at: string }): boolean {
   return Date.parse(offer.expires_at) <= Date.now();
 }
@@ -631,6 +649,11 @@ async function resolveDisruptionContext(
   const departureDate =
     departureDateRaw < todayUtc ? defaultSearchDate() : departureDateRaw;
 
+  // An alert for another day says nothing about when the traveler can leave
+  const bookedDeparture = existingOrder?.flight.departureTime?.startsWith(departureDate)
+    ? existingOrder.flight.departureTime
+    : null;
+
   const status = normalizeStatus(input.status, input.disruptionType);
   const delayMinutes = Math.max(
     0,
@@ -680,6 +703,7 @@ async function resolveDisruptionContext(
     originIata,
     destinationIata,
     departureDate,
+    scheduledDepartureTime: input.scheduledDepartureTime || bookedDeparture || null,
     scheduledArrivalTime:
       input.scheduledArrivalTime || existingOrder?.flight.arrivalTime || null,
     status,
@@ -846,7 +870,7 @@ function getFareRules(offer: RankableOffer): RecoveryOption["fareRules"] {
 
 function isOfferWithinRecoveryWindow(
   offer: RankableOffer,
-  departureDate: string
+  ctx: NormalizedDisruptionContext
 ): boolean {
   const firstSlice = offer.slices[0];
   if (!firstSlice || firstSlice.segments.length === 0) {
@@ -854,7 +878,9 @@ function isOfferWithinRecoveryWindow(
   }
   const firstSeg = firstSlice.segments[0];
   const lastSeg = firstSlice.segments[firstSlice.segments.length - 1];
-  const windowStartMs = Date.parse(`${departureDate}T00:00:00.000Z`);
+  const windowStartMs = Date.parse(
+    ctx.scheduledDepartureTime ?? `${ctx.departureDate}T00:00:00.000Z`
+  );
   if (!Number.isFinite(windowStartMs)) {
     return true;
   }
@@ -862,7 +888,7 @@ function isOfferWithinRecoveryWindow(
   const departMs = Date.parse(firstSeg.departing_at);
   const arriveMs = Date.parse(lastSeg.arriving_at);
 
-  // Measure recovery window relative to disrupted flight's departureDate rather than Date.now()
+  // Measure the recovery window from the disrupted flight rather than Date.now()
   if (Number.isFinite(departMs) && departMs < windowStartMs - 6 * 3_600_000) {
     return false;
   }
@@ -880,7 +906,7 @@ function scoreAndSelectTopOffers(
     isFreshDuffelOffer(offer, ctx.passengerCount)
   );
   const withinWindow = freshOffers.filter((offer) =>
-    isOfferWithinRecoveryWindow(offer, ctx.departureDate)
+    isOfferWithinRecoveryWindow(offer, ctx)
   );
   const validOffers = withinWindow.length > 0 ? withinWindow : freshOffers;
 
@@ -1147,13 +1173,13 @@ const CATEGORY_LABELS_AR: Record<RecoveryCategory, string> = {
 };
 
 // Used when a reply in the chat could not be matched to this disruption
-const ALERT_CLOSING_TEAM: Record<SupportedLanguage, string> = {
-  en: "Nothing has been booked or changed yet. Our team will confirm your choice with you before booking.",
-  ar: "لم يتم حجز أو تغيير أي شيء حتى الآن. سيتواصل معك فريقنا لتأكيد اختيارك قبل الحجز.",
+const ALERT_CLOSING_EMAIL: Record<SupportedLanguage, string> = {
+  en: `Nothing has been booked or changed yet. To choose a flight, email ${SUPPORT_EMAIL}.`,
+  ar: `لم يتم حجز أو تغيير أي شيء حتى الآن. لاختيار رحلة، راسلنا على ${SUPPORT_EMAIL}.`,
 };
 
 function getAlertClosing(ctx: NormalizedDisruptionContext, optionCount: number): string {
-  if (!ctx.phoneNumber) return ALERT_CLOSING_TEAM[ctx.language];
+  if (!ctx.phoneNumber) return ALERT_CLOSING_EMAIL[ctx.language];
   if (ctx.language === "ar") {
     return `رد برقم ${optionCount === 1 ? "*1*" : "*1* أو *2*"} لعرض التفاصيل. لن نحجز أي شيء قبل موافقتك.`;
   }
@@ -1218,10 +1244,11 @@ function buildFallbackRecoveryCopy(
     optionReasons[opt.offerId] = opt.aiRationale;
   }
 
+  const isGroup = ctx.passengerCount > 1;
   const intro =
     ctx.language === "ar"
-      ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) ${statusTextAr}. جهزنا لك أفضل البدائل (عدد المسافرين: ${ctx.passengerCount}):`
-      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata} to ${ctx.destinationIata}) ${statusText}. These are the best replacements for ${ctx.passengerCount} traveler(s):`;
+      ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) ${statusTextAr}. جهزنا لك أفضل البدائل${isGroup ? ` (عدد المسافرين: ${ctx.passengerCount})` : ""}:`
+      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata} to ${ctx.destinationIata}) ${statusText}. These are the best replacements${isGroup ? ` for ${ctx.passengerCount} travelers` : ""}:`;
 
   return {
     reasoningSummary: `Selected top ${options.length} Duffel Sandbox alternatives for ${ctx.passengerCount} passenger(s) on ${ctx.originIata}-${ctx.destinationIata} optimizing arrival speed, True-Cost impact, and cabin/routing convenience.`,
@@ -1288,7 +1315,9 @@ async function generateGeminiRecoveryCopy(
   Generate a concise reasoning summary and an empathetic, clear passenger notification for a disrupted itinerary.
   STRICT RULES:
   - Use ONLY the exact flight numbers, airlines, times, and prices provided below. Never invent numbers.
-  - Say that all ${ctx.passengerCount} passenger(s) will travel together on one new booking.
+  - ${ctx.passengerCount > 1
+    ? `Say that all ${ctx.passengerCount} passengers will travel together on one new booking.`
+    : "One person is traveling alone. Never mention a group, other passengers or a number of passengers."}
 - Never say the current booking number (PNR) stays the same. Rebooking creates a new PNR.
 - passengerAlert is only a short opening of 1 or 2 sentences: greet the passenger by name, say what happened to their flight, and say the best replacements follow. The numbered options and the next step are added after it, so do not list flights, prices or times, and do not ask the passenger to reply, choose or click.
 - Nothing is booked yet. Use *bold* at most; no "#" headers.
@@ -1296,7 +1325,7 @@ async function generateGeminiRecoveryCopy(
   - Return strictly valid JSON with keys: "reasoningSummary" (string, max 2 sentences), "passengerAlert" (string, the WhatsApp opening), and "optionReasons" (object mapping each offerId to a 1-sentence reason).
 
   DISRUPTION EVENT:
-  - Passenger: ${ctx.passengerName} (Group size: ${ctx.passengerCount})
+  - Passenger: ${ctx.passengerName}${ctx.passengerCount > 1 ? ` (group of ${ctx.passengerCount})` : ""}
   - Flight: ${ctx.flightNumber} (${ctx.originIata} -> ${ctx.destinationIata}, ${ctx.departureDate})
   - Status: ${ctx.status}${ctx.delayMinutes > 0 ? ` (${ctx.delayMinutes} mins)` : ""}
   - Cabin: ${ctx.cabinClass}
@@ -1465,7 +1494,7 @@ async function sendAlertOnWhatsApp(
         "Pending disruption save"
       );
     } catch (err) {
-      alert = alert.replace(getAlertClosing(ctx, optionCount), ALERT_CLOSING_TEAM[ctx.language]);
+      alert = alert.replace(getAlertClosing(ctx, optionCount), ALERT_CLOSING_EMAIL[ctx.language]);
       logStep(
         logs,
         startMs,
@@ -1595,6 +1624,7 @@ export async function fetchDisruptionEventById(
           originIata: data.origin_iata,
           destinationIata: data.destination_iata,
           departureDate: data.departure_date,
+          scheduledDepartureTime: remembered?.scheduledDepartureTime ?? null,
           scheduledArrivalTime: remembered?.scheduledArrivalTime ?? null,
           status: data.status,
           delayMinutes: data.delay_minutes,
@@ -1849,13 +1879,13 @@ export async function runDisruptionAgent(
       );
 
       // FR-4.4: Check the next day if nothing else flies on the first date and budget remains
-      const hasOtherFlight = rawOffers.some((offer) => !isDisruptedFlight(offer, ctx));
+      const hasOtherFlight = rawOffers.some((offer) => isPossibleReplacement(offer, ctx));
       if (!hasOtherFlight && Date.now() - startMs < 4500) {
         const nextDay = addDaysIsoDate(searchedDate, 1);
         logStep(
           logs,
           startMs,
-          `No other flight on ${searchedDate}; checking next day within 24h window (${nextDay})...`
+          `No later flight on ${searchedDate}; checking next day within 24h window (${nextDay})...`
         );
         const search2 = await searchDuffelReplacementOffers(
           ctx.originIata,
@@ -1880,7 +1910,7 @@ export async function runDisruptionAgent(
   }
 
   const topOptions = scoreAndSelectTopOffers(
-    rawOffers.filter((offer) => !isDisruptedFlight(offer, ctx)),
+    rawOffers.filter((offer) => isPossibleReplacement(offer, ctx)),
     ctx
   );
 
@@ -1895,9 +1925,14 @@ export async function runDisruptionAgent(
         ? "Eligible for full airline involuntary refund or travel voucher under passenger protection rules. Human concierge escalation flagged."
         : "No same-day/24h rebooking inventory found. Flagged for priority human concierge desk & airline re-protection voucher.";
 
+    const isGroup = ctx.passengerCount > 1;
+    const group = isGroup ? ` for ${ctx.passengerCount} travelers` : "";
+    const groupAr = isGroup ? ` (عدد المسافرين: ${ctx.passengerCount})` : "";
+    const booking = ctx.originalPnr ? ` with your booking number ${ctx.originalPnr}` : "";
+    const bookingAr = ctx.originalPnr ? ` واكتب رقم حجزك ${ctx.originalPnr}` : "";
     const escalationAlert = ctx.language === "ar"
-      ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) تأثرت بتغيير كبير، ولم نجد رحلات بديلة متاحة خلال 24 ساعة (عدد المسافرين: ${ctx.passengerCount}). حوّلنا طلبك إلى فريق خدمة العملاء لمتابعة الاسترداد أو إيجاد بديل.`
-      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}-${ctx.destinationIata}) has had a major disruption, and we found no replacement flights within 24 hours for ${ctx.passengerCount} traveler(s). We have passed your case to our team to follow up on a refund or another option.`;
+      ? `مرحباً ${ctx.passengerName}، رحلتك ${ctx.flightNumber} (${ctx.originIata} - ${ctx.destinationIata}) تأثرت بتغيير كبير، ولم نجد رحلات بديلة متاحة خلال 24 ساعة${groupAr}. للاسترداد أو لإيجاد حل آخر، راسلنا على ${SUPPORT_EMAIL}${bookingAr}.`
+      : `Hi ${ctx.passengerName}, your flight ${ctx.flightNumber} (${ctx.originIata}-${ctx.destinationIata}) has had a major disruption, and we found no replacement flights within 24 hours${group}. For a refund or another option, email ${SUPPORT_EMAIL}${booking}.`;
 
     logStep(logs, startMs, `${escalationReason} Flagged for human escalation.`);
 
@@ -2204,6 +2239,22 @@ function isSameDeal(a: RecoveryOption, b: RecoveryOption): boolean {
   );
 }
 
+/** The traveler agreed to a price, so only a lower one for the same flight needs no new question. */
+function isAgreedDeal(
+  current: RecoveryOption,
+  offer: RankableOffer,
+  agreed: RecoveryOption
+): boolean {
+  if (isSameDeal(current, agreed)) return true;
+  return (
+    current.currency === agreed.currency &&
+    current.fareTotal < agreed.fareTotal &&
+    getRebookingTotal(current) <= getRebookingTotal(agreed) &&
+    isDeepEqualCanonical(current.fareRules, agreed.fareRules) &&
+    isSameFlight(offer, agreed)
+  );
+}
+
 function isSameFlight(offer: RankableOffer, option: RecoveryOption): boolean {
   const segments = offer.slices[0].segments;
   const first = segments[0];
@@ -2436,6 +2487,9 @@ export async function confirmDisruptionRebooking(
   if (originalOrder) {
     ctx.checkedBags = Math.max(ctx.checkedBags, getBookedBags(originalOrder));
     ctx.disruptionCare = Boolean(originalOrder.flight.disruptionCare);
+    if (originalOrder.flight.departureTime.startsWith(ctx.departureDate)) {
+      ctx.scheduledDepartureTime ??= originalOrder.flight.departureTime;
+    }
   }
 
   const saveAudit = (
@@ -2519,13 +2573,15 @@ export async function confirmDisruptionRebooking(
       .filter((o) => isSameFlight(o, selected))
       .sort((a, b) => Number(a.total_amount) - Number(b.total_amount));
     activeOffer =
-      sameFlight.find((o) => isSameDeal(repriceOption(selected, o, ctx.disruptionCare), selected)) ??
+      sameFlight.find((o) =>
+        isAgreedDeal(repriceOption(selected, o, ctx.disruptionCare), o, selected)
+      ) ??
       sameFlight[0] ??
       null;
 
     if (!activeOffer) {
       const updatedOptions = scoreAndSelectTopOffers(
-        offers.filter((o) => !isDisruptedFlight(o, ctx)),
+        offers.filter((o) => isPossibleReplacement(o, ctx)),
         ctx
       );
       if (updatedOptions.length === 0) {
@@ -2562,7 +2618,7 @@ export async function confirmDisruptionRebooking(
   }
 
   const current = repriceOption(selected, activeOffer, ctx.disruptionCare);
-  if (!isSameDeal(current, selected)) {
+  if (!isAgreedDeal(current, activeOffer, selected)) {
     await saveUpdatedOptions(
       record,
       record.options.map((o) => (o === selected ? current : o))

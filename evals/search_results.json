@@ -1,17 +1,17 @@
 {
   "summary": {
-    "ranAt": "2026-12-31T10:56:53.900Z",
+    "ranAt": "2026-12-31T13:07:52.794Z",
     "passed": 7,
     "total": 7,
     "searchLatency": {
       "samples": 7,
-      "p50Ms": 1039,
-      "p95Ms": 3356
+      "p50Ms": 944,
+      "p95Ms": 2089
     },
     "replyLatency": {
       "samples": 13,
-      "p50Ms": 1857,
-      "p95Ms": 8288
+      "p50Ms": 2727,
+      "p95Ms": 6509
     }
   },
   "results": [
@@ -24,10 +24,10 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        8288
+        2727
       ],
       "searchLatenciesMs": [
-        801
+        961
       ]
     },
     {
@@ -39,11 +39,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1840,
-        1155
+        1739,
+        6509
       ],
       "searchLatenciesMs": [
-        231
+        333
       ]
     },
     {
@@ -52,14 +52,15 @@
       "passed": true,
       "problems": [],
       "models": [
-        "gemini-3.5-flash-lite"
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest"
       ],
       "turnLatenciesMs": [
-        1438,
-        1633
+        3325,
+        3211
       ],
       "searchLatenciesMs": [
-        653
+        869
       ]
     },
     {
@@ -71,11 +72,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        3278,
-        3639
+        1563,
+        2335
       ],
       "searchLatenciesMs": [
-        1904
+        1413
       ]
     },
     {
@@ -87,11 +88,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1605,
-        1857
+        2080,
+        2045
       ],
       "searchLatenciesMs": [
-        1039
+        944
       ]
     },
     {
@@ -103,11 +104,11 @@
         "gemini-3.5-flash-lite"
       ],
       "turnLatenciesMs": [
-        1325,
-        4384
+        5768,
+        4001
       ],
       "searchLatenciesMs": [
-        3356
+        2089
       ]
     },
     {
@@ -116,14 +117,15 @@
       "passed": true,
       "problems": [],
       "models": [
-        "gemini-3.5-flash-lite"
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest"
       ],
       "turnLatenciesMs": [
-        2117,
-        1926
+        2613,
+        4634
       ],
       "searchLatenciesMs": [
-        1069
+        838
       ]
     }
   ]

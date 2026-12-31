@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
   <meta name="robots" content="noindex" />
   <meta name="theme-color" content="#A900C7" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <title>Chat | Najm</title>
   <style>
     :root {
@@ -233,6 +234,7 @@
       <p class="note">
         <span id="newLineHint" data-i18n="newLineHint"></span>
         <span data-i18n="note"></span>
+        <a href="mailto:ahmmed.dev@gmail.com" data-i18n="support"></a>
         <a href="/privacy" target="_blank" rel="noopener" data-i18n="privacy"></a>
         <button id="deleteBtn" class="link-btn" type="button" data-i18n="deleteData"></button>
       </p>
@@ -251,6 +253,7 @@
         send: "Send",
         newLineHint: "Shift + Enter adds a new line.",
         note: "Test version with 5 airlines: no real tickets or payments. Please use made-up traveler details.",
+        support: "Email us",
         privacy: "Privacy",
         deleteData: "Delete my data",
         deleteConfirm: "Delete this chat, your traveler details and your test bookings? You can't undo this.",
@@ -279,6 +282,7 @@
         send: "إرسال",
         newLineHint: "لإضافة سطر جديد اضغط Shift + Enter.",
         note: "نسخة تجريبية مع 5 شركات طيران: لا تذاكر حقيقية ولا مدفوعات حقيقية. استخدم بيانات مسافر غير حقيقية.",
+        support: "راسلنا",
         privacy: "الخصوصية",
         deleteData: "حذف بياناتي",
         deleteConfirm: "هل تريد حذف المحادثة وبيانات المسافر والحجوزات التجريبية؟ لا يمكن التراجع عن ذلك.",
@@ -343,7 +347,7 @@
     /** Shows *bold*, dates and links. Text is never read as HTML. */
     function fillText(el, text) {
       let end = 0;
-      for (const match of text.matchAll(/https?:\/\/[^\s<>"]+|\*([^*\n]+)\*|\d{4}-\d\d-\d\d \d\d:\d\d/g)) {
+      for (const match of text.matchAll(/https?:\/\/[^\s<>"]+|\*([^*\n]+)\*|\d{4}-\d\d-\d\d \d\d:\d\d|ahmmed\.dev@gmail\.com/g)) {
         el.append(text.slice(end, match.index));
         end = match.index + match[0].length;
         if (match[1]) {
@@ -358,6 +362,13 @@
           date.className = "date";
           date.textContent = match[0];
           el.append(date);
+          continue;
+        }
+        if (match[0].includes("@") && !match[0].startsWith("http")) {
+          const mail = document.createElement("a");
+          mail.href = `mailto:${match[0]}`;
+          mail.textContent = match[0];
+          el.append(mail);
           continue;
         }
         const url = new URL(match[0]);

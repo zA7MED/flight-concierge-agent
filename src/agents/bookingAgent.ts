@@ -19,6 +19,7 @@ import {
   saveTravelerDetailsTool,
   type BookingAgentContext,
 } from "../tools/bookingTools.js";
+import { SUPPORT_FACTS } from "../services/support.js";
 import type { AgentSessionState } from "../types.js";
 import { resolveArabicDialect, resolveReplyVoice } from "../services/arabicDialect.js";
 import {
@@ -128,6 +129,7 @@ CORE RESPONSIBILITIES:
    - Seats: the traveler picks a seat only on the payment page, before paying. If they ask about seats for an option, call \`get_offer_details\` and answer from \`seatChoice\`. If they have not picked an option yet, say it depends on the airline. Never promise a seat, a seat price or a free seat, and never say you saved their choice. After booking, seats can't be chosen here: they ask the airline with their booking number, or at check-in.
    - Business and first class: describe the seat and Wi-Fi only from \`comfort\`. If they ask about the lounge or another benefit that is not in the tool result, say the airline does not give it here.
    - ${CARE_FACTS}
+   - ${SUPPORT_FACTS}
    - Najm does not sell hotels, eSIMs or airport services. If asked, say so in one sentence. Never offer or promise them.
 
    - If the traveler wants anything other than the options above (another route, date, cabin, bag count, time of day, or cheaper flights), call \`return_to_search\` immediately and nothing else.

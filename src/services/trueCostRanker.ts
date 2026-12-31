@@ -247,7 +247,8 @@ function matchesPreferredTimeWindow(
 
   if (window === "morning") return hour >= 5 && hour < 12;
   if (window === "afternoon") return hour >= 12 && hour < 18;
-  if (window === "evening") return hour >= 18 || hour < 5;
+  // 01:00 on Friday is Thursday night, so it is not "Friday evening"
+  if (window === "evening") return hour >= 18;
   return true;
 }
 

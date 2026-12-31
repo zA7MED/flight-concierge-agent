@@ -219,7 +219,7 @@ function reset(pax = 1) {
   Object.values(tables).forEach((rows) => rows.splice(0));
   inventory = [
     makeOffer("off_cancelled", "BA1516", `${DAY}T05:25`, "200.00", 1, pax),
-    makeOffer("off_a", "QR0001", `${DAY}T00:50`, "300.00", 1, pax),
+    makeOffer("off_a", "QR0001", `${DAY}T06:50`, "300.00", 1, pax),
     makeOffer("off_b", "LH0631", `${DAY}T09:00`, "290.00", 0, pax),
   ];
   tables.orders.push({
@@ -258,7 +258,7 @@ const noBag = event.options.find((o) => o.offerId === "off_b")!;
 assert.equal(noBag.costBreakdown.missingBagCost, 35);
 assert.match(noBag.baggageIncluded, /NOT included/);
 assert.match(event.aiAlert!, /مرحباً/);
-assert.ok(event.aiAlert!.includes(`${DAY} 00:50`) && !event.aiAlert!.includes("UTC"));
+assert.ok(event.aiAlert!.includes(`${DAY} 06:50`) && !event.aiAlert!.includes("UTC"));
 
 // The alert reaches the traveler on WhatsApp once, without booking
 assert.deepEqual(event.whatsappAlert, { sent: true, repeat: false, reason: null });
@@ -276,6 +276,30 @@ reset();
 let other = await disrupt(1, { language: "en" });
 assert.match(other.aiAlert!, /Nothing is booked until you confirm/);
 assert.match(other.aiAlert!, /Checked bags: 0 \(1 fewer than you booked\)/);
+
+// One traveler is not a group
+assert.match(other.aiAlert!, /These are the best replacements:/);
+reset(2);
+assert.match((await disrupt(2, { language: "en" })).aiAlert!, /replacements for 2 travelers:/);
+
+// A flight that leaves before the booked one is never a replacement, whatever its price
+const NEXT_DAY = new Date(Date.parse(DAY) + 86_400_000).toISOString().slice(0, 10);
+reset();
+inventory.push(makeOffer("off_early", "QR0009", `${DAY}T01:30`, "50.00"));
+other = await disrupt();
+assert.deepEqual(other.options.map((o) => o.offerId).sort(), ["off_a", "off_b"]);
+// Only earlier flights that day: the next day is searched
+inventory = [
+  makeOffer("off_early", "QR0009", `${DAY}T01:30`, "50.00"),
+  makeOffer("off_next", "QR0009", `${NEXT_DAY}T01:30`, "310.00"),
+];
+other = await disrupt();
+assert.deepEqual(other.options.map((o) => o.offerId), ["off_next"]);
+// Nothing later at all: no option rather than a wrong one
+inventory = [makeOffer("off_early", "QR0009", `${DAY}T01:30`, "50.00")];
+other = await disrupt(1, { language: "en" });
+assert.equal(other.recoveryStatus, "escalation_required");
+assert.match(other.aiAlert!, /email ahmmed\.dev@gmail\.com with your booking number OLDPNR/);
 
 // No replacement flights: the traveler is still told
 reset();
@@ -468,11 +492,40 @@ result = await confirm(event.disruptionEventId, "off_a");
 assert.equal(result.code, "REBOOKED");
 assert.equal(result.totalPaid, 328);
 
+// A lower price for the same flight and rules is what the traveler agreed to, or better
+for (const price of ["299.62", "300.00"]) {
+  reset();
+  event = await disrupt();
+  livePrices = { off_a: price };
+  result = await confirm(event.disruptionEventId, "off_a");
+  assert.equal(result.code, "REBOOKED");
+  assert.equal(created[0].total_amount, price);
+}
+// One cent more, or a lower price with other rules or times, is asked again
+for (const change of [
+  () => (livePrices = { off_a: "300.01" }),
+  () => {
+    livePrices = { off_a: "250.00" };
+    (inventory[1].conditions as Row).change_before_departure = { allowed: true };
+  },
+  () => {
+    livePrices = { off_a: "250.00" };
+    inventory[1].slices[0].segments[0].departing_at = `${DAY}T07:50:00`;
+  },
+]) {
+  reset();
+  event = await disrupt();
+  change();
+  result = await confirm(event.disruptionEventId, "off_a");
+  assert.equal(result.code, "CONFIRMATION_REQUIRED");
+  assert.equal(created.length, 0);
+}
+
 // Expired, same flight and price: books it. New price: asks. Flight gone: shows new options
 for (const [price, code] of [["300.00", "REBOOKED_AFTER_REFRESH"], ["333.00", "CONFIRMATION_REQUIRED"]]) {
   reset();
   event = await disrupt();
-  inventory[1] = makeOffer("off_a2", "QR0001", `${DAY}T00:50`, price);
+  inventory[1] = makeOffer("off_a2", "QR0001", `${DAY}T06:50`, price);
   result = await confirm(event.disruptionEventId, "off_a");
   assert.equal(result.code, code);
   assert.equal(created.length, code === "CONFIRMATION_REQUIRED" ? 0 : 1);
@@ -482,7 +535,7 @@ assert.equal((await confirm(event.disruptionEventId, "off_a2")).totalPaid, 341);
 // The refreshed offer looks the same in the search, but its live price is higher
 reset();
 event = await disrupt();
-inventory[1] = makeOffer("off_a2", "QR0001", `${DAY}T00:50`, "300.00");
+inventory[1] = makeOffer("off_a2", "QR0001", `${DAY}T06:50`, "300.00");
 livePrices = { off_a2: "310.00" };
 result = await confirm(event.disruptionEventId, "off_a");
 assert.equal(result.code, "CONFIRMATION_REQUIRED");
@@ -912,7 +965,7 @@ assert.ok(!tables.disruption_alerts.some((r) => r.id.startsWith("pending:")));
 reset();
 alertsTableMissing = true;
 await disrupt(1, { language: "en" });
-assert.match(whatsappSent[0].text.body, /Our team will confirm/);
+assert.match(whatsappSent[0].text.body, /To choose a flight, email ahmmed\.dev@gmail\.com/);
 assert.doesNotMatch(whatsappSent[0].text.body, /Reply/);
 alertsTableMissing = false;
 

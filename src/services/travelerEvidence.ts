@@ -44,6 +44,27 @@ function isQuoted(quote: string | null, userMessages: string[]): boolean {
   );
 }
 
+// "Somewhere warm" and "next week" are wishes. The model would pick a city or day by itself.
+const VAGUE_PLACE_WORDS = new Set(
+  normalize(
+    "somewhere anywhere someplace place places city country destination warm warmer hot sunny cold cool nice cheap cheaper beach any good fun new " +
+      "اي مكان بلد مدينة وجهة دافي دافئ حار بارد حلو رخيص ارخص بحر شاطئ"
+  ).split(" ")
+);
+const VAGUE_DATE_WORDS = new Set(
+  normalize(
+    "next this coming week weekend month soon sometime later early late end middle of " +
+      "الاسبوع اسبوع الشهر شهر الجاي القادم الجاية اللي جاي قريب قريبا بعدين اخر اول نص"
+  ).split(" ")
+);
+
+/** True if the traveler named a place or day, not only a wish such as "somewhere warm". */
+function namesDetail(quote: string | null, vagueWords: Set<string>, userMessages: string[]): boolean {
+  return (
+    isQuoted(quote, userMessages) && meaningfulWords(quote).some((word) => !vagueWords.has(word))
+  );
+}
+
 // Both checked on normalized text (see normalize)
 const PEOPLE_AR = "(زوجتي|زوجي|مراتي|جوزي|ابني|بنتي|اولادي|ولادي|عيالي|اطفالي|عايلتي|عائلتي|عيلتي|اهلي|امي|ابوي|والدتي|والدي|اختي|اخوي|اخويا|صديقي|صديقتي|صاحبي|صاحبتي)";
 const GROUP_WORDS = new RegExp(
@@ -151,8 +172,8 @@ export function findMissingTripDetails(
   ) {
     missing.push("origin");
   }
-  if (!isQuoted(words.destination, userMessages)) missing.push("destination");
-  if (!isQuoted(words.departureDate, userMessages)) missing.push("departureDate");
+  if (!namesDetail(words.destination, VAGUE_PLACE_WORDS, userMessages)) missing.push("destination");
+  if (!namesDetail(words.departureDate, VAGUE_DATE_WORDS, userMessages)) missing.push("departureDate");
   else if (returnDateMissing && askedForReturn) missing.push("returnDate");
   for (const detail of ["checkedBags", "preferredTime"] as const) {
     const wasGiven =
@@ -188,10 +209,12 @@ export function findUnsupportedDetails(
     if (!wasSaid(words.origin) || isSamePlace(words.origin, words.destination)) {
       unsupported.push("origin");
     }
-    if (!wasSaid(words.destination)) unsupported.push("destination");
+    if (!namesDetail(words.destination, VAGUE_PLACE_WORDS, userMessages)) {
+      unsupported.push("destination");
+    }
   }
   if (
-    !wasSaid(words.departureDate) &&
+    !namesDetail(words.departureDate, VAGUE_DATE_WORDS, userMessages) &&
     !(sameRoute && previous?.departureDate === criteria.departureDate)
   ) {
     unsupported.push("departureDate");

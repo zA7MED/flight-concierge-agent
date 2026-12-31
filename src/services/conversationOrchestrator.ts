@@ -5,6 +5,7 @@ import {
   type BookingAgentTurnResult,
 } from "../agents/bookingAgent.js";
 import {
+  detectMessageLanguage,
   getUserMessagesNewestFirst,
   runSearchAgentTurn,
   type SearchAgentTurnResult,
@@ -22,6 +23,7 @@ import {
   clearConversationHistory,
   loadConversationHistory,
 } from "./sessionHistory.js";
+import { asksForPerson, getSupportReply } from "./support.js";
 import type { AgentRole, AgentSessionState } from "../types.js";
 
 export interface OrchestratorResult {
@@ -179,6 +181,19 @@ export async function handleIncomingUserMessage(
       session,
       latencyMs: Date.now() - startedAt,
     };
+  }
+
+  // Answered in code, so the email is always right. The active agent keeps waiting for its answer
+  if (asksForPerson(trimmed)) {
+    session.language = detectMessageLanguage(trimmed, session.language);
+    await deps.upsertSession(session);
+    const earlier = await deps.loadHistory(phoneNumber);
+    const voice = resolveReplyVoice(session, getUserMessagesNewestFirst(earlier, trimmed));
+    const reply = getSupportReply(voice);
+    const routedAgent = session.activeAgent;
+    await deps.appendTurn(phoneNumber, "user", routedAgent, trimmed);
+    await deps.appendTurn(phoneNumber, "assistant", routedAgent, reply);
+    return { reply, routedAgent, session, latencyMs: Date.now() - startedAt };
   }
 
   // Replies to a disruption alert go to Agent 3; any other message continues below as usual

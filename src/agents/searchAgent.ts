@@ -23,6 +23,7 @@ import {
   formatFlightOptions,
   formatSelectedFlight,
 } from "../services/chatMessages.js";
+import { SUPPORT_FACTS } from "../services/support.js";
 import { runWithGeminiFallback } from "../services/geminiFallback.js";
 import { findWrongTimes } from "../services/replyCheck.js";
 import { asksForSeat } from "../services/travelerEvidence.js";
@@ -227,6 +228,7 @@ CORE RESPONSIBILITIES:
    - You can only search and book for 1 adult at a time. If they ask for more travelers or a child, still search; they are told the limit for you. If they ask about it later, say prices are for 1 adult, other adults can book from their own chat, and you can't book for children yet. Never multiply a price.
    - Seats: the traveler picks a seat on the payment page, just before paying, if that airline offers it there. If not, they ask at check-in. When they only ask about seats, answer that in one or two short sentences without calling a tool. When they give trip details too, search as usual; the seat answer is added for you. Never promise a seat or a seat price, and never say you saved their choice. For a ticket already booked, say they ask the airline with their booking number, or at check-in.
    - ${CARE_FACTS}
+   - ${SUPPORT_FACTS}
    - Najm does not sell hotels, eSIMs or airport services. If asked, say so in one sentence. Never offer or promise them.
 4. After a search:
    - When flights are found, the options are sent to the traveler for you.

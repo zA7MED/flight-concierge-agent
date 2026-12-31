@@ -37,6 +37,7 @@ import {
 } from "../services/checkoutRecovery.js";
 import { formatBookingConfirmation } from "../services/chatMessages.js";
 import { getCarePrice, withDisruptionCare } from "../services/disruptionCare.js";
+import { SUPPORT_EMAIL } from "../services/support.js";
 import {
   buildSeatMaps,
   getSeatFee,
@@ -206,8 +207,8 @@ const CHECKOUT_ERRORS = {
     ar: "هذا الحجز قيد المعالجة. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني في المحادثة عرض حجزك.",
   },
   unknown: {
-    en: "The airline has not confirmed your ticket yet. Don't pay again. Open this link again in a few minutes, or ask me in the chat to show your booking.",
-    ar: "لم تؤكد شركة الطيران تذكرتك بعد. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني في المحادثة عرض حجزك.",
+    en: `The airline has not confirmed your ticket yet. Don't pay again. Open this link again in a few minutes, or ask me in the chat to show your booking. If it stays like this, email ${SUPPORT_EMAIL}.`,
+    ar: `لم تؤكد شركة الطيران تذكرتك بعد. لا تكرر الدفع. افتح الرابط مرة أخرى بعد بضع دقائق، أو اطلب مني في المحادثة عرض حجزك. إذا لم يتغير شيء، راسلنا على ${SUPPORT_EMAIL}.`,
   },
   no_traveler: {
     en: "Your traveler details are missing, so nothing was booked. Message me in the chat to add them.",

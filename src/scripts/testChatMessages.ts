@@ -21,6 +21,7 @@ import {
   contradictsProfile,
   type TravelerDetails,
 } from "../services/travelerDetails.js";
+import { asksForPerson, getSupportReply, SUPPORT_EMAIL } from "../services/support.js";
 import { asksForGroup } from "../services/travelerEvidence.js";
 import type { BookedOrder, RankedFlight, SavedProfile } from "../types.js";
 
@@ -245,7 +246,39 @@ async function testInbox() {
   assert.equal(answered.at(-1), "still answered");
 }
 
+function testSupport() {
+  for (const message of [
+    "I want to talk to a real person",
+    "can I speak with someone?",
+    "connect me to an agent",
+    "customer service please",
+    "how do I contact you",
+    "ابي اكلم موظف",
+    "أبغى أتواصل مع خدمة العملاء",
+    "عايز اكلم حد",
+    "ممكن اتكلم مع شخص حقيقي؟",
+    "حولني على موظف",
+  ]) {
+    assert.ok(asksForPerson(message), message);
+  }
+  for (const message of [
+    "1",
+    "Dubai to London on Sunday with 1 bag",
+    "a flight for one person",
+    "my email is test@example.com",
+    "does the airline support extra bags?",
+    "ابي رحلة يوم الأحد من دبي للرياض",
+    "ابي اكلمك عن رحلة الأحد",
+    "تذكرة لشخص واحد",
+    "عايز رحلة بكرة",
+  ]) {
+    assert.ok(!asksForPerson(message), message);
+  }
+  for (const voice of VOICES) assert.ok(getSupportReply(voice).includes(SUPPORT_EMAIL));
+}
+
 async function main() {
+  testSupport();
   testMessages();
   testTitleCorrection();
   testCorrections();

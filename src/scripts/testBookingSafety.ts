@@ -771,6 +771,12 @@ async function testHandoff() {
   await handleIncomingUserMessage("p", "the cheaper one", deps);
   returnToSearch = false;
   assert.equal((await handleIncomingUserMessage("p", "yes", deps)).reply, "booking reply");
+
+  // Asking for a person gets the support email and leaves the booking where it was
+  const { activeAgent } = stored;
+  const support = await handleIncomingUserMessage("p", "I want to talk to a real person", deps);
+  assert.match(support.reply, /ahmmed\.dev@gmail\.com/);
+  assert.equal(stored.activeAgent, activeAgent);
 }
 
 function testWebhookSignature() {

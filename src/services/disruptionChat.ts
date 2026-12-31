@@ -14,6 +14,7 @@ import { getBookedOrderById } from "../config/supabase.js";
 import type { AgentRole, AgentSessionState, SupportedLanguage } from "../types.js";
 import { formatAmount, getRebookingTotal } from "./disruptionCare.js";
 import { describeFareRules } from "./chatMessages.js";
+import { SUPPORT_EMAIL } from "./support.js";
 import {
   clearPendingDisruption,
   getAgentBeforeAlert,
@@ -115,6 +116,7 @@ function describeOldTicket(plan: OldTicketPlan, lang: SupportedLanguage): string
 export function formatReview(option: RecoveryOption, lang: SupportedLanguage): string {
   const ar = lang === "ar";
   const { missingBags } = option.costBreakdown;
+  const isGroup = option.passengerCount > 1;
   const stops = option.stops === 0
     ? ar ? "مباشرة" : "Direct"
     : ar ? `عدد التوقفات: ${option.stops}` : `${option.stops} stop(s)`;
@@ -134,9 +136,9 @@ export function formatReview(option: RecoveryOption, lang: SupportedLanguage): s
         `• المسار: ${option.originIata} - ${option.destinationIata} (${stops})`,
         `• المغادرة: ${option.departure}`,
         `• الوصول: ${option.arrival}`,
-        `• التذكرة: ${formatAmount(option.fareTotal, option.currency)} (عدد المسافرين: ${option.passengerCount})`,
+        `• التذكرة: ${formatAmount(option.fareTotal, option.currency)}${isGroup ? ` (عدد المسافرين: ${option.passengerCount})` : ""}`,
         ...feeLines,
-        `• الشنط المشحونة لكل مسافر: ${bags}${missingBags > 0 ? ` (أقل من حجزك الأصلي بعدد ${missingBags})` : ""}`,
+        `• الشنط المشحونة${isGroup ? " لكل مسافر" : ""}: ${bags}${missingBags > 0 ? ` (أقل من حجزك الأصلي بعدد ${missingBags})` : ""}`,
         `• الشروط: ${describeRules(option, lang)}`,
       ]
     : [
@@ -144,9 +146,9 @@ export function formatReview(option: RecoveryOption, lang: SupportedLanguage): s
         `• Route: ${option.originIata} to ${option.destinationIata} (${stops})`,
         `• Departure: ${option.departure}`,
         `• Arrival: ${option.arrival}`,
-        `• Ticket: ${formatAmount(option.fareTotal, option.currency)} for ${option.passengerCount} traveler(s)`,
+        `• Ticket: ${formatAmount(option.fareTotal, option.currency)}${isGroup ? ` for ${option.passengerCount} travelers` : ""}`,
         ...feeLines,
-        `• Checked bags per traveler: ${bags}${missingBags > 0 ? ` (${missingBags} fewer than your original booking)` : ""}`,
+        `• Checked bags${isGroup ? " per traveler" : ""}: ${bags}${missingBags > 0 ? ` (${missingBags} fewer than your original booking)` : ""}`,
         `• Rules: ${describeRules(option, lang)}`,
       ];
   if (option.oldTicketPlan) {
@@ -215,32 +217,36 @@ function formatMissingDetails(missing: string[], lang: SupportedLanguage): strin
     })
     .join("\n");
   return lang === "ar"
-    ? `لم نحجز أي شيء لأن هذه البيانات ناقصة:\n${list}\nلا يمكننا إكمال هذا الحجز من المحادثة. تواصل مع شركة الطيران لإعادة الحجز.`
-    : `Nothing was booked, because these details are missing:\n${list}\nWe can't finish this booking in the chat. Please contact the airline to rebook.`;
+    ? `لم نحجز أي شيء لأن هذه البيانات ناقصة:\n${list}\nلا يمكننا إكمال هذا الحجز من المحادثة. تواصل مع شركة الطيران لإعادة الحجز، أو راسلنا على ${SUPPORT_EMAIL}.`
+    : `Nothing was booked, because these details are missing:\n${list}\nWe can't finish this booking in the chat. Please contact the airline to rebook, or email us at ${SUPPORT_EMAIL}.`;
 }
 
 function formatSuccess(
   result: ConfirmRebookingResult,
-  plan: OldTicketPlan | undefined,
+  agreed: RecoveryOption,
   oldPnr: string | null,
   hadSeats: boolean,
   lang: SupportedLanguage
 ): string {
   const ar = lang === "ar";
+  const plan = agreed.oldTicketPlan;
+  const agreedTotal = getRebookingTotal(agreed);
+  const wasMore = agreedTotal > (result.totalPaid ?? agreedTotal);
+  const before = formatAmount(agreedTotal, agreed.currency);
   const lines = ar
     ? [
         "تم تأكيد حجزك البديل:",
         `• رقم الحجز الجديد (PNR): *${result.newPnr}*`,
         `• الرحلة: ${result.airline} (${result.flightNumber})`,
         `• عدد المسافرين: ${result.passengerCount}`,
-        `• الإجمالي المدفوع: ${formatAmount(result.totalPaid ?? 0, result.currency ?? "")}`,
+        `• الإجمالي المدفوع: ${formatAmount(result.totalPaid ?? 0, result.currency ?? "")}${wasMore ? ` (كان ${before})` : ""}`,
       ]
     : [
         "Your replacement flight is booked:",
         `• New booking number (PNR): *${result.newPnr}*`,
         `• Flight: ${result.airline} (${result.flightNumber})`,
         `• Travelers: ${result.passengerCount}`,
-        `• Total paid: ${formatAmount(result.totalPaid ?? 0, result.currency ?? "")}`,
+        `• Total paid: ${formatAmount(result.totalPaid ?? 0, result.currency ?? "")}${wasMore ? ` (was ${before})` : ""}`,
       ];
   if (hadSeats) {
     lines.push(
@@ -282,8 +288,8 @@ const FAILURES: Partial<
   },
   ORDER_STATUS_UNKNOWN: {
     stillOpen: false,
-    en: "We could not confirm whether your new ticket was issued. Please don't book again until our team checks it.",
-    ar: "لم نتمكن من التأكد من صدور تذكرتك الجديدة. رجاءً لا تحجز مرة أخرى حتى يتأكد فريقنا.",
+    en: `We could not confirm whether your new ticket was issued. Please don't book again yet. Email ${SUPPORT_EMAIL} and we'll check it with the airline.`,
+    ar: `لم نتمكن من التأكد من صدور تذكرتك الجديدة. رجاءً لا تحجز مرة أخرى الآن. راسلنا على ${SUPPORT_EMAIL} لنتأكد مع شركة الطيران.`,
   },
   ALREADY_REBOOKED: {
     stillOpen: false,
@@ -428,7 +434,7 @@ async function confirmStagedOption(
       clearPendingDisruption(session.phoneNumber).catch(() => undefined),
     ]);
     const hadSeats = Boolean(oldOrder?.flight.seats?.length);
-    return finish(formatSuccess(result, plan, originalPnr, hadSeats, lang));
+    return finish(formatSuccess(result, staged, originalPnr, hadSeats, lang));
   }
 
   if (result.code === "CONFIRMATION_REQUIRED") {

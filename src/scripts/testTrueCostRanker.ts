@@ -369,6 +369,15 @@ async function runUnitTests() {
     departingAt: seg.departing_at,
     arrivingAt: seg.arriving_at,
   }));
+  // Just after midnight is the night before, not the evening of that day
+  for (const [hour, outside] of [["00", true], ["04", true], ["17", true], ["18", false], ["23", false]] as const) {
+    const [flight] = rankOffersByTrueCost(
+      [makeMockOffer({ id: "off_time", totalAmount: "300.00", segments: direct.map((s) => ({ ...s, departingAt: s.departingAt.replace(/T\d\d/, `T${hour}`) })) })],
+      { ...criteria, preferredTimeWindow: "evening" },
+      NOW_MS
+    );
+    assert.equal(flight.outsidePreferredTime, outside, hour);
+  }
   const anyTime: SearchCriteria = { ...criteria, preferredTimeWindow: "any" };
   const mixed = rankOffersByTrueCost(
     [
